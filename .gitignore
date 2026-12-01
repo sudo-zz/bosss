@@ -17,6 +17,7 @@ shortlist-report.md
 shortlist*.md
 web/pipeline.json
 web/data.js
+desk/public/data.js
 web/avatars
 web/assets
 web/pdfs

@@ -2,7 +2,7 @@
 
 专配 **WorkBuddy / 千问办公 / 豆包工作 / Claude Code / Codex** 等带浏览器分屏模式的桌面 Agent 设计：
 - **左边 Agent 对话框**：由你熟悉的 AI 工具调用内置 Skill 与本地 `boss` CLI 操控本机 Safari（读未读、拉取推荐/精选牛人、转存 Boss 在线简历、归档本地 PDF 简历、经确认后发消息/打招呼）。
-- **右边浏览器（`http://127.0.0.1:7788`）**：打开超轻量纯静态只读工作台 **`boss-desk`**，自动监听 `~/.boss-cli/` 文件变化在 1 秒内无感刷新，专注宽屏展示 **多来源统计、岗位+来源双标签、差异化筛选、只读阶段看板、内嵌 PDF 跳页查看、Boss 在线简历本地存档**，且右上角支持直连 GitHub **一键检查更新**（零数据影响）。
+- **右边浏览器**：打开**纯静态只读工作台**（`desk/dist/index.html`，无守护进程、无端口、无后端）。数据在构建时打包成 `data.js`，双击 HTML 即可离线查看，专注宽屏展示 **多来源统计、岗位+来源双标签、差异化筛选、只读阶段看板、内嵌 PDF 跳页查看、Boss 在线简历本地存档**。
 
 ---
 
@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/sudo-zz/bosss/main/install.sh | bas
    - Safari → **设置（⌘,）→ 高级** → 勾选「显示网页开发者功能」
    - 顶部菜单 **开发** → 勾选「允许来自 Apple 事件的 JavaScript」
 2. **在 Safari 登录 Boss 直聘招聘端**：https://www.zhipin.com/web/chat/index
-3. **双击桌面的「启动招聘助手.command」**（或在终端执行 `boss-desk`）打开 `http://127.0.0.1:7788`，并在 WorkBuddy 等 Agent 的浏览器模式中加载该地址即可配合左侧对话框使用。
+3. **生成并打开静态工作台**：在仓库根目录执行 `npm run static:build && npm run static:open`，浏览器会直接打开 `desk/dist/index.html`。之后每次数据更新只需 `npm run rebuild`（重新打包 `data.js`）再刷新页面。
 
 ---
 
@@ -29,7 +29,40 @@ curl -fsSL https://raw.githubusercontent.com/sudo-zz/bosss/main/install.sh | bas
 - **多来源筛选与双标签**：支持 `消息列表`（`message`）、`推荐牛人`（`recommend`）、`精选牛人`（`featured`）三类来源（不含「最新」），按岗位 × 来源实时统计与差异化筛选，每位候选人同时展示 **岗位标签 + 来源标签**。
 - **内嵌 PDF 查看器（本地存储 + 跳页）**：将候选人 PDF 简历放入 `~/.boss-cli/resumes/pdf/<姓名>.pdf`，工作台自动识别并支持内嵌预览、页码输入/`P1..PN` 快捷跳转（`#page=N`）与评估页点击跳页。
 - **Boss 在线简历本地存档**：Agent 调用 `boss action resume` 或 `boss preview --tab recommend|featured` 自动将在线简历转存为 `~/.boss-cli/resumes/online/<姓名>.json` 与 `.md`，后续离线零额度查看。
-- **实时自动刷新 + 一键检查更新**：后端通过 `fs.watch` + SSE 监听 `~/.boss-cli/`，Agent 写完数据右侧浏览器自动同步；右上角「检查更新」直连 GitHub Releases CDN 校验 SHA-256 并原子升级程序，绝不改动本地简历与台账。
+- **零依赖静态交付**：`npm run rebuild` 把台账、评分、在线简历、PDF 索引导出成 `data.js`，前端 JS/CSS 内联进单个 `index.html`，资源走相对路径，`file://` 双击即可用；PDF/头像通过 `desk/dist/media` 软链读取 `~/.boss-cli/`，不复制、不污染仓库。
+
+---
+
+## 简历入库工作流（静态架构）
+
+新增候选人不需要打开 BOSS，直接把材料发到对话里即可：
+
+| 你发来的内容 | 处理方式 |
+| --- | --- |
+| PDF 简历 | PDFKit 抽文本 → 版式解析 → 归档 `~/.boss-cli/resumes/pdf/<姓名>.pdf` |
+| 简历截图（PNG/JPG/WEBP） | macOS Vision 本地 OCR → 结构化解析 → 原图存 `~/.boss-cli/.cache/resume-screenshots/` |
+| 文字描述（身高 / 专业 / 城市 / 薪资…） | 写入台账 `facts.manualNote`，同时作为一句话摘要与筛选依据 |
+
+一条命令完成入库 + 页面数据刷新：
+
+```bash
+# 入库（可一次传多个文件，PDF 与截图可混着来）
+node scripts/import-resume.mjs <文件...> --job 讲解员 --desc "165cm / 播音主持 / 上海 / 可现场面试"
+
+# 只重新打包前端数据包（秒级，不动 JS/CSS）
+node scripts/build-static.mjs --data-only
+
+# 或者一步到位：台账 → 流水线 → 数据包
+npm run rebuild
+```
+
+「简单数据库」就是本机 JSON，前端永远只读，因此不需要并发控制：
+
+| 层 | 文件 | 作用 |
+| --- | --- | --- |
+| 主台账 | `~/.boss-cli/tracker.json` | 唯一事实来源，Agent 写入 |
+| 看板流水线 | `web/pipeline.json` | 由 `web/build.mjs` 从台账 + 评分生成 |
+| 静态数据包 | `desk/dist/data.js` | 前端只读快照，`index.html` 同目录加载 |
 
 ---
 

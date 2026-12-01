@@ -41,12 +41,14 @@
     "skill:sync": "bash skills/boss-safari-recruiter/scripts/bootstrap.sh .",
     "skill:export": "bash skills/boss-safari-recruiter/scripts/export_portable_kit.sh ./dist-bundle",
     "desk:build": "npm --prefix desk run build",
-    "desk": "npm run build && npm --prefix desk run build && node scripts/boss-desk.mjs",
-    "desk:serve": "node scripts/boss-desk.mjs --no-open",
     "desk:dev": "npm --prefix desk run dev",
     "release:pack": "node scripts/pack-release.mjs",
     "release:serve": "node scripts/serve-update.mjs",
-    "data:build": "node web/build.mjs"
+    "data:build": "node web/build.mjs",
+    "static:build": "node scripts/build-static.mjs",
+    "static:data": "node scripts/build-static.mjs --data-only",
+    "static:open": "open desk/dist/index.html",
+    "rebuild": "node web/build.mjs && node scripts/build-static.mjs --data-only"
   },
   "dependencies": {
     "dotenv": "^17.4.2"

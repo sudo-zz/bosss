@@ -43,23 +43,49 @@ const PDF_DIR = join(BOSS_DIR, 'resumes', 'pdf');
 const ONLINE_DIR = join(BOSS_DIR, 'resumes', 'online');
 
 const { extractPdfText } = await import(join(REPO, 'dist/media/pdf_text.js'));
-const { parseResumeText } = await import(join(REPO, 'dist/resume/parse_online_resume.js'));
+const { ocrImages } = await import(join(REPO, 'dist/ocr/vision.js'));
+const {
+  parseResumeText,
+  parseResumeOcrLines,
+  structuredToPlainText,
+  hasStructuredContent,
+} = await import(join(REPO, 'dist/resume/parse_online_resume.js'));
 const { upsertTrackedCandidate, findTrackedCandidate, listTrackedCandidates } = await import(
   join(REPO, 'dist/common/tracker.js')
 );
 
 function parseArgs(argv) {
   const files = [];
-  const opts = { job: '新媒体运营', assessment: '', build: true };
+  const opts = { job: '新媒体运营', assessment: '', build: true, desc: '', tags: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--job') opts.job = argv[++i] || opts.job;
     else if (arg === '--assessment') opts.assessment = argv[++i] || '';
+    else if (arg === '--desc') opts.desc = argv[++i] || '';
+    else if (arg === '--tags') opts.tags = argv[++i] || '';
     else if (arg === '--no-build') opts.build = false;
     else if (arg.startsWith('--')) throw new Error(`未知参数：${arg}`);
     else files.push(arg);
   }
   return { files, opts };
+}
+
+const IMAGE_RE = /\.(png|jpe?g|webp|bmp|heic)$/i;
+const IMAGE_DIR = join(BOSS_DIR, 'resumes', 'images');
+const SCREENSHOT_DIR = join(BOSS_DIR, '.cache', 'resume-screenshots');
+
+/** 图片简历走 OCR：把识别行按 y 顺序拼成文本 */
+function ocrLinesToPlain(pages) {
+  return pages
+    .map((lines) =>
+      [...lines]
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map((l) => String(l.text || '').trim())
+        .filter(Boolean)
+        .join('\n'),
+    )
+    .filter(Boolean)
+    .join('\n');
 }
 
 const NOISE_NAME_TOKENS = new Set([
@@ -79,6 +105,11 @@ const NOISE_NAME_TOKENS = new Set([
   '杭州',
   '广州',
   '方向',
+  '讲解员',
+  '导游',
+  '导览',
+  '测试',
+  '简历pdf',
   'ai',
   '2024',
   '2025',
@@ -189,6 +220,7 @@ async function main() {
 
   mkdirSync(PDF_DIR, { recursive: true });
   mkdirSync(ONLINE_DIR, { recursive: true });
+  mkdirSync(IMAGE_DIR, { recursive: true });
 
   // 同一份文件被重复拖入（微信常见 xxx(1).pdf）时只处理一次
   const seenHash = new Map();
@@ -198,8 +230,8 @@ async function main() {
       console.error(`跳过（文件不存在）：${file}`);
       continue;
     }
-    if (!/\.pdf$/i.test(file)) {
-      console.error(`跳过（不是 PDF）：${file}`);
+    if (!/\.pdf$/i.test(file) && !IMAGE_RE.test(file)) {
+      console.error(`跳过（只支持 PDF / 图片）：${file}`);
       continue;
     }
     const hash = fileHash(file);
@@ -212,7 +244,28 @@ async function main() {
   }
   if (!unique.length) return;
 
-  const docs = await extractPdfText(unique);
+  // PDF 一次性批量抽文本；图片逐张走本地 Vision OCR
+  const pdfFiles = unique.filter((f) => /\.pdf$/i.test(f));
+  const imageFiles = unique.filter((f) => IMAGE_RE.test(f));
+  const docs = pdfFiles.length ? await extractPdfText(pdfFiles) : [];
+
+  if (imageFiles.length) {
+    console.log(`OCR 识别 ${imageFiles.length} 张图片简历 …`);
+    for (const file of imageFiles) {
+      try {
+        const pages = await ocrImages([file]);
+        docs.push({
+          file,
+          pageCount: 1,
+          text: ocrLinesToPlain(pages.map((p) => p.lines || [])),
+          ocrPages: pages.map((p) => p.lines || []),
+        });
+      } catch (error) {
+        docs.push({ file, error: `OCR 失败：${error.message}` });
+      }
+    }
+  }
+
   const imported = [];
 
   for (const doc of docs) {
@@ -243,12 +296,23 @@ async function main() {
       continue;
     }
 
-    // 外部 PDF 版式差异大（51job / BOSS 导出 / 自设计模板），不强行套两栏模板；
-    // 只做事实抽取，阅读以原始 PDF 为准。
-    const parsed = parseResumeText(text);
+    // 外部简历版式差异大（51job / BOSS 导出 / 图片截图 / 自设计模板），不强行套两栏模板；
+    // 只做事实抽取，阅读以原始文件为准。图片另外保留 OCR 结构化结果供自有模板渲染。
+    const isImage = IMAGE_RE.test(file);
+    const parsed = isImage ? parseResumeOcrLines(doc.ocrPages || [], { candidateName: fileHint }) : parseResumeText(text);
 
-    const pdfTarget = join(PDF_DIR, `${name}.pdf`);
+    const ext = extname(file).toLowerCase();
+    const pdfTarget = isImage
+      ? join(IMAGE_DIR, `${name}${ext}`)
+      : join(PDF_DIR, `${name}.pdf`);
     copyFileSync(file, pdfTarget);
+    // 图片原文同时放进截图目录，看板「截图」视图可直接看原图
+    let screenshotPath = '';
+    if (isImage) {
+      mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      screenshotPath = join(SCREENSHOT_DIR, `${name}${ext}`);
+      copyFileSync(file, screenshotPath);
+    }
 
     const onlinePath = join(ONLINE_DIR, `${name}.json`);
     writeFileSync(
@@ -257,10 +321,17 @@ async function main() {
         {
           candidate: name,
           capturedAt: new Date().toISOString(),
-          source: 'pdf-import',
-          method: 'pdf',
+          source: isImage ? 'image-import' : 'pdf-import',
+          method: isImage ? 'ocr' : 'pdf',
           fileName: label,
           text,
+          structured:
+            isImage && hasStructuredContent(parsed)
+              ? parsed
+              : undefined,
+          screenshotPath: screenshotPath || undefined,
+          note: opts.desc || undefined,
+          tags: opts.tags ? opts.tags.split(/[,，\s]+/).filter(Boolean) : undefined,
         },
         null,
         2,
@@ -271,35 +342,41 @@ async function main() {
     const autoFacts = deriveFacts(parsed, text);
     const assess = assessments[name] || {};
     const facts = { ...autoFacts, ...(assess.facts || {}) };
+    if (opts.desc) facts.manualNote = opts.desc;
     const tracked = upsertTrackedCandidate({
       name,
       job: opts.job,
       source: 'external',
       stage: assess.stage || 'new',
       score: assess.score,
-      summary: assess.summary || formatSummary(facts, opts.job),
-      reason: assess.reason,
+      summary: assess.summary || opts.desc || formatSummary(facts, opts.job),
+      reason: assess.reason || opts.desc || undefined,
       facts,
       dimensions: assess.dimensions,
       highlights: assess.highlights,
       risks: assess.risks,
       resumeTextPath: '',
-      resumePdfPath: pdfTarget,
+      // 图片简历没有 PDF，原图走 screenshots 目录
+      resumePdfPath: isImage ? '' : pdfTarget,
       onlineResumePath: onlinePath,
       hasViewed: true,
       event: 'resume_imported',
-      eventDetail: `pdf=${label}`,
+      eventDetail: `${isImage ? 'image' : 'pdf'}=${label}`,
     });
 
     imported.push({ name, tracked });
     console.log(
-      `✓ ${name}：${doc.pageCount} 页，stage=${tracked.stage}${typeof tracked.score === 'number' ? `，score=${tracked.score}` : ''}`,
+      `✓ ${name}：${isImage ? '图片 OCR' : `${doc.pageCount} 页`}，stage=${tracked.stage}${typeof tracked.score === 'number' ? `，score=${tracked.score}` : ''}`,
     );
   }
 
   if (opts.build && imported.length) {
-    console.log('\n重建 pipeline…');
+    console.log('\n重建 pipeline 与静态数据包…');
     execFileSync(process.execPath, [join(REPO, 'web', 'build.mjs')], { cwd: REPO, stdio: 'inherit' });
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-static.mjs'), '--data-only'], {
+      cwd: REPO,
+      stdio: 'inherit',
+    });
   }
 
   console.log(`\n完成：导入 ${imported.length} 人（岗位：${opts.job}）`);

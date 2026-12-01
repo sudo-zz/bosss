@@ -7,8 +7,28 @@ import type {
   UpdateStatus,
 } from '@/types'
 
+/**
+ * 静态数据包：由 scripts/build-static.mjs 生成到 data.js，页面加载时挂到 window 上。
+ * 整个工作台是纯静态页面，不依赖任何常驻服务。
+ */
+type StaticBundle = {
+  builtAt: string
+  pipeline: DeskData['pipeline']
+  evalData: DeskData['evalData']
+  quota: DeskData['quota']
+  onlineResumes: Record<string, OnlineResumeRecord>
+  pdfIndex: LocalPdfFile[]
+}
+
+declare global {
+  interface Window {
+    __BOSS_DATA__?: StaticBundle
+  }
+}
+
+/** 所有资源都用相对路径，file:// 直接打开也能命中 */
 export function appBasePrefix(): string {
-  return ''
+  return '.'
 }
 
 export class ApiError extends Error {
@@ -19,119 +39,98 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-    ...init,
-  })
-  const text = await res.text()
-  const payload = text ? safeParse(text) : {}
-  if (!res.ok) {
-    throw new ApiError(payload?.error || `请求失败（${res.status}）`, res.status)
+function bundle(): StaticBundle {
+  const data = typeof window !== 'undefined' ? window.__BOSS_DATA__ : undefined
+  if (!data) {
+    throw new ApiError('没有找到 data.js 数据包，请先运行 node scripts/build-static.mjs', 404)
   }
-  return payload as T
+  return data
 }
 
-function safeParse(text: string): any {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return { error: text.slice(0, 200) }
-  }
+function safeFileBase(raw: string): string {
+  return (
+    String(raw || '')
+      .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 60) || 'candidate'
+  )
 }
 
 export const api = {
-  ping: () => request<{ ok: boolean; mode?: string; version?: string }>('/api/ping'),
-  data: () => request<DeskData>('/api/data'),
-  listResumePdfs: () => request<{ files: LocalPdfFile[] }>('/api/resume/pdfs'),
-  getOnlineResume: (name: string, file?: string) => {
-    const qs = new URLSearchParams()
-    if (name) qs.set('name', name)
-    if (file) qs.set('file', file)
-    return request<OnlineResumeRecord>(`/api/resume/online?${qs.toString()}`)
+  ping: async () => ({ ok: true, mode: 'static', version: 'static' }),
+
+  data: async (): Promise<DeskData> => {
+    const b = bundle()
+    return {
+      pipeline: b.pipeline,
+      evalData: b.evalData,
+      quota: b.quota,
+    } as DeskData
   },
-  updateStatus: () => request<UpdateStatus>('/api/update/status'),
-  updateSaveConfig: (payload: { sourceUrl?: string; githubRepo?: string; githubToken?: string }) =>
-    request<{ ok: boolean; status: UpdateStatus }>('/api/update/config', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateCheck: (payload?: { sourceUrl?: string; githubRepo?: string; githubToken?: string }) =>
-    request<UpdateCheckResult>('/api/update/check', {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    }),
-  updateInstall: (payload?: { sourceUrl?: string; githubRepo?: string; githubToken?: string }) =>
-    request<UpdateInstallResult>('/api/update/install', {
-      method: 'POST',
-      body: JSON.stringify(payload || {}),
-    }),
-  updateUpload: (payload: { filename: string; dataBase64: string }) =>
-    request<UpdateInstallResult>('/api/update/upload', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateRestart: () =>
-    request<{ ok: boolean; restarting: boolean }>('/api/update/restart', {
-      method: 'POST',
-    }),
+
+  listResumePdfs: async (): Promise<{ files: LocalPdfFile[] }> => ({ files: bundle().pdfIndex || [] }),
+
+  getOnlineResume: async (name: string, file?: string): Promise<OnlineResumeRecord> => {
+    const map = bundle().onlineResumes || {}
+    const keys = [file, file ? file.replace(/\.json$/i, '') : '', name, safeFileBase(name)].filter(
+      Boolean,
+    ) as string[]
+
+    for (const key of keys) {
+      const hit = map[key]
+      if (hit) return hit
+    }
+    const normalized = String(name || '').trim()
+    for (const rec of Object.values(map)) {
+      if (rec && String(rec.candidate || '').trim() === normalized) return rec
+    }
+    return { found: false } as OnlineResumeRecord
+  },
+
+  // 静态模式没有自更新能力，保留接口避免组件报错
+  updateStatus: async (): Promise<UpdateStatus> =>
+    ({ supported: false, mode: 'static' }) as unknown as UpdateStatus,
+  updateSaveConfig: async (_payload?: {
+    sourceUrl?: string
+    githubRepo?: string
+    githubToken?: string
+  }) => ({ ok: false, status: { supported: false } as unknown as UpdateStatus }),
+  updateCheck: async (_payload?: {
+    sourceUrl?: string
+    githubRepo?: string
+    githubToken?: string
+  }): Promise<UpdateCheckResult> =>
+    ({ ok: false, message: '静态页面不支持自更新' }) as unknown as UpdateCheckResult,
+  updateInstall: async (_payload?: {
+    sourceUrl?: string
+    githubRepo?: string
+    githubToken?: string
+  }): Promise<UpdateInstallResult> =>
+    ({ ok: false, message: '静态页面不支持自更新' }) as unknown as UpdateInstallResult,
+  updateUpload: async (_payload?: {
+    filename: string
+    dataBase64: string
+  }): Promise<UpdateInstallResult> =>
+    ({ ok: false, message: '静态页面不支持自更新' }) as unknown as UpdateInstallResult,
+  updateRestart: async () => ({ ok: false, restarting: false }),
 }
 
-/** 订阅服务端 SSE 文件监听事件：WorkBuddy 写入 ~/.boss-cli 后自动触发界面静默刷新 */
-export function subscribeDataEvents(handlers: {
+/**
+ * 静态模式没有 SSE：保持函数签名不变，供页面复用。
+ * 需要刷新数据时重新运行 build-static 并刷新页面即可。
+ */
+export function subscribeDataEvents(_handlers: {
   onReady?: () => void
   onUpdate: () => void
   onError?: () => void
 }): () => void {
-  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
-    return () => {}
-  }
+  return () => {}
+}
 
-  // 前端重新构建后整页重载，用户不必手动刷新
-  let buildToken = ''
-  let reloading = false
-  const reloadForBuild = () => {
-    if (reloading) return
-    reloading = true
-    window.location.reload()
-  }
-  const checkBuild = async () => {
-    try {
-      const res = await fetch('/api/build', { cache: 'no-store' })
-      if (!res.ok) return
-      const { token } = (await res.json()) as { token?: string }
-      if (!token) return
-      if (buildToken && token !== buildToken) {
-        reloadForBuild()
-        return
-      }
-      buildToken = token
-    } catch {
-      /* 服务重启中，下个周期再试 */
-    }
-  }
-  void checkBuild()
-  const buildTimer = window.setInterval(checkBuild, 3000)
-
-  const source = new EventSource('/api/events')
-  source.addEventListener('ready', () => handlers.onReady?.())
-  source.addEventListener('update', (event) => {
-    try {
-      const data = JSON.parse((event as MessageEvent).data || '{}') as { reason?: string }
-      if (data.reason === 'build') {
-        reloadForBuild()
-        return
-      }
-    } catch {
-      /* 非 JSON 事件按普通更新处理 */
-    }
-    handlers.onUpdate()
-  })
-  source.onerror = () => handlers.onError?.()
-
-  return () => {
-    window.clearInterval(buildTimer)
-    source.close()
+export function staticBuiltAt(): string {
+  try {
+    return bundle().builtAt || ''
+  } catch {
+    return ''
   }
 }
