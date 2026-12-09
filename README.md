@@ -33,6 +33,39 @@ curl -fsSL https://raw.githubusercontent.com/sudo-zz/bosss/main/install.sh | bas
 
 ---
 
+## 面试工作台（综合评分 / 面试出题 / 腾讯会议面试分析）
+
+三个能力共用一份「人才档案」，落在 `~/.boss-cli/talent/<姓名>.json`，页面在顶部第三个标签「面试工作台」。
+
+| 能力 | 你要做的 | 我会做的 |
+| --- | --- | --- |
+| **综合多角度评分** | 「给杜鹏做综合评估」 | 读简历 + 岗位 JD，按岗位维度逐项打分并写明依据，汇总总分与评级，给出优势、风险与约面建议 |
+| **根据面试人出题** | 「根据杜鹏出面试题」 | 按维度生成题目、考察意图、好的回答应覆盖的要点、追问与难度，附出题依据 |
+| **腾讯会议面试分析** | 「分析一下杜鹏的面试」 | 用 tmeet 按姓名定位录制，读取逐字稿/纪要，按面试维度打分并给出结论、疑点与后续动作 |
+
+对应命令：
+
+```bash
+# 导出分析上下文（简历 + JD + 维度预设 + 现有档案）
+node scripts/talent.mjs context --name 杜鹏
+
+# 提交分析结果（内部会做 schema 校验，非法数据不会写盘）
+node scripts/talent.mjs save-assessment --name 杜鹏 --file /tmp/a.json
+node scripts/talent.mjs save-questions  --name 杜鹏 --file /tmp/q.json
+node scripts/talent.mjs save-meeting    --name 杜鹏 --file /tmp/m.json --transcript /tmp/raw.md
+
+# 腾讯会议：先找录制，再取逐字稿
+node scripts/talent.mjs meeting-search --query 杜鹏
+node scripts/talent.mjs meeting-fetch  --name 杜鹏 --record-file-id <文件ID> --action transcript
+
+node scripts/talent.mjs list          # 档案概览
+```
+
+评分维度按岗位走预设（讲解员 / 新媒体运营 / AI 应用开发 / 通用），满分合计 100，
+与看板规则初筛分共用同一套维度 key，方便横向对照。
+
+---
+
 ## 简历入库工作流（静态架构）
 
 新增候选人不需要打开 BOSS，直接把材料发到对话里即可：
@@ -63,6 +96,18 @@ npm run rebuild
 | 主台账 | `~/.boss-cli/tracker.json` | 唯一事实来源，Agent 写入 |
 | 看板流水线 | `web/pipeline.json` | 由 `web/build.mjs` 从台账 + 评分生成 |
 | 静态数据包 | `desk/dist/data.js` | 前端只读快照，`index.html` 同目录加载 |
+
+---
+
+## 测试
+
+```bash
+npm test              # 全量（110 个用例）
+npm run test:talent   # 只跑人才档案核心库
+```
+
+覆盖：人才档案核心逻辑（评分汇总 / 评级 / 校验 / 合并）、简历解析器健壮性与本机存档基线、
+岗位规则打分自洽性、静态数据包字段完整性、前端筛选与排序回归。
 
 ---
 
