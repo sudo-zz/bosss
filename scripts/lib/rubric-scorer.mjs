@@ -1,0 +1,286 @@
+/**
+ * 配置驱动的岗位规则打分器。
+ *
+ * 规则来自 `dashboard/rubric.json`（与历史 461 人评分同一套口径），
+ * 因此新导入的简历可以和已有候选人横向比较。
+ *
+ * 结构：
+ *   signals    —— 关键词正则，命中即视为 true
+ *   dimensions —— 每个维度 = exclusiveGroups（互斥，只取第一个命中）+ additive（累加）+ caps（封顶）
+ *   baseDimension —— 硬性条件分，按 job 参数（学历/年限/城市/薪资）计算
+ *   modifiers  —— 总分修正（实习生封顶、非开发岗封顶、非目标城市扣分…）
+ *   tiers      —— 分数 → 评级 → 建议阶段
+ *
+ * 只做可解释、可复现的规则匹配，不做任何 AI 推理。
+ */
+
+const TOKEN_RE = /\s*(\(|\)|&&|\|\||!|[A-Za-z_][A-Za-z0-9_]*)/y;
+
+/** 把 "python && (frontend || goNode)" 这类布尔表达式安全地求值（不 eval） */
+export function evalExpr(expr, vars) {
+  if (!expr || typeof expr !== 'string') return false;
+  const tokens = [];
+  TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = TOKEN_RE.exec(expr)) !== null) {
+    tokens.push(m[1]);
+    if (TOKEN_RE.lastIndex >= expr.length) break;
+  }
+  if (!tokens.length) return false;
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+
+  function parseOr() {
+    let left = parseAnd();
+    while (peek() === '||') {
+      next();
+      left = parseAnd() || left;
+    }
+    return left;
+  }
+
+  function parseAnd() {
+    let left = parseNot();
+    while (peek() === '&&') {
+      next();
+      left = parseNot() && left;
+    }
+    return left;
+  }
+
+  function parseNot() {
+    if (peek() === '!') {
+      next();
+      return !parseNot();
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary() {
+    const t = next();
+    if (t === '(') {
+      const v = parseOr();
+      if (peek() === ')') next();
+      return v;
+    }
+    if (t === undefined) return false;
+    return Boolean(vars[t]);
+  }
+
+  return parseOr();
+}
+
+/** 把 rubric.signals 编译成 { key: RegExp } */
+export function compileSignals(rubric) {
+  const out = {};
+  for (const [key, pattern] of Object.entries(rubric?.signals || {})) {
+    try {
+      out[key] = new RegExp(String(pattern), 'i');
+    } catch {
+      out[key] = null;
+    }
+  }
+  return out;
+}
+
+export function matchSignals(text, compiled) {
+  const hits = {};
+  const t = String(text || '');
+  for (const [key, re] of Object.entries(compiled)) {
+    hits[key] = re ? re.test(t) : false;
+  }
+  return hits;
+}
+
+function norm(v) {
+  return String(v ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** 从文本里粗提硬性条件，够不到就用调用方给的 facts 兜底 */
+export function extractHardFacts(text, facts = {}) {
+  const t = String(text || '');
+  const pick = (re) => re.exec(t)?.[1] ?? '';
+
+  const edu =
+    ['博士', '硕士', '本科', '大专', '高中', '中专'].find((e) => t.includes(e)) || facts.edu || '';
+  const exp = facts.exp || pick(/(\d{1,2})\s*年(?:以上)?(?:工作|开发|经验)/) || '';
+  const years = exp ? Number(String(exp).replace(/[^\d]/g, '')) : NaN;
+  const city = facts.city || pick(/(上海|北京|杭州|深圳|广州|苏州|南京|成都|武汉)/) || '';
+  const salary = facts.salary || pick(/(\d{1,2}\s*[-~]\s*\d{1,2}\s*[Kk])/) || '';
+
+  return {
+    edu,
+    years: Number.isFinite(years) ? years : null,
+    city,
+    salary,
+    salaryLow: salary ? Number(String(salary).split(/[-~]/)[0].replace(/[^\d]/g, '')) : null,
+  };
+}
+
+/** base 维度：学历 / 年限 / 城市 / 薪资，按 rubric.job 的参数打分，满分 baseDimension.maxScore */
+export function scoreBase(rubric, hard) {
+  const job = rubric?.job || {};
+  const max = rubric?.baseDimension?.maxScore ?? 10;
+  let s = 0;
+
+  // 学历 4
+  if (/博士|硕士|本科/.test(hard.edu)) s += 4;
+  else if (/大专/.test(hard.edu)) s += job.allowCollege ? 2 : 1;
+
+  // 年限 3
+  const [lo, hi] = job.expIdealRange || [1, 4];
+  const senior = job.expSeniorCutoff ?? 8;
+  if (hard.years === null) s += 1.5;
+  else if (hard.years >= lo && hard.years <= hi) s += 3;
+  else if (hard.years < lo) s += 1.5;
+  else if (hard.years <= senior) s += 2;
+  else s += 0.5;
+
+  // 目标城市 2
+  const targets = [job.targetCity, ...(job.cityAliases || [])].filter(Boolean);
+  if (targets.some((c) => hard.city.includes(c))) s += 2;
+
+  // 薪资 1
+  const targetMax = job.salaryTargetMax ?? 19;
+  const softMax = job.salarySoftMax ?? 22;
+  if (hard.salaryLow === null) s += 0.5;
+  else if (hard.salaryLow <= targetMax) s += 1;
+  else if (hard.salaryLow <= softMax) s += 0.5;
+
+  return Math.max(0, Math.min(max, Math.round(s)));
+}
+
+/** 按 rubric.dimensions 的配置给每个维度打分 */
+export function scoreDimensions(rubric, hits) {
+  const dimensions = {};
+  const highlights = [];
+  const risks = [];
+
+  for (const dim of rubric?.dimensions || []) {
+    let s = 0;
+    let cap = dim.maxScore;
+
+    // 互斥组：按配置顺序取第一个命中的
+    for (const group of dim.exclusiveGroups || []) {
+      let taken = false;
+      for (const rule of group) {
+        if (evalExpr(rule.when, hits)) {
+          s += rule.points || 0;
+          if (rule.highlight) highlights.push(rule.highlight);
+          taken = true;
+          break;
+        }
+      }
+      if (taken) break;
+    }
+
+    // 累加项
+    for (const rule of dim.additive || []) {
+      if (evalExpr(rule.when, hits)) {
+        s += rule.points || 0;
+        if (rule.highlight) highlights.push(rule.highlight);
+      }
+    }
+
+    // 封顶
+    for (const rule of dim.caps || []) {
+      if (evalExpr(rule.when, hits)) {
+        if (typeof rule.maxScore === 'number') cap = Math.min(cap, rule.maxScore);
+        if (rule.risk) risks.push(rule.risk);
+      }
+    }
+
+    dimensions[dim.key] = Math.max(0, Math.min(cap, s));
+  }
+
+  return { dimensions, highlights, risks };
+}
+
+export function resolveTier(rubric, score) {
+  const tiers = rubric?.tiers || {};
+  const ordered = Object.entries(tiers)
+    .map(([key, v]) => ({ key, ...v }))
+    .sort((a, b) => (b.min ?? 0) - (a.min ?? 0));
+  const hit = ordered.find((t) => score >= (t.min ?? 0));
+  return hit || { key: 'C', label: 'C级 · 暂不匹配', stage: 'new' };
+}
+
+/**
+ * 用 rubric 给一份简历打分。
+ *
+ * @param rubric  dashboard/rubric.json 的内容
+ * @param input   { text, facts, hasAttachment }
+ * @returns { score, dimensions, tier, tierLabel, stage, highlights, risks, reason, summary }
+ */
+export function scoreWithRubric(rubric, input) {
+  const text = norm(input?.text);
+  const compiled = compileSignals(rubric);
+  const hits = matchSignals(text, compiled);
+  const hard = extractHardFacts(text, input?.facts || {});
+
+  const { dimensions, highlights, risks } = scoreDimensions(rubric, hits);
+  const baseKey = rubric?.baseDimension?.key || 'base';
+  dimensions[baseKey] = scoreBase(rubric, hard);
+
+  let total = Object.values(dimensions).reduce((a, b) => a + b, 0);
+  let capTotal = 100;
+  const mod = rubric?.modifiers || {};
+
+  // 非目标城市扣分
+  const targets = [rubric?.job?.targetCity, ...(rubric?.job?.cityAliases || [])].filter(Boolean);
+  const inTargetCity = targets.some((c) => hard.city.includes(c));
+  if (!inTargetCity && hard.city) {
+    total -= mod.nonTargetCityPenalty ?? 0;
+    risks.push(`非目标城市（${hard.city}），需确认能否到岗`);
+  }
+
+  // 大专扣分
+  if (!rubric?.job?.allowCollege && /大专/.test(hard.edu)) {
+    total -= mod.collegePenalty ?? 0;
+    risks.push('学历为大专，低于本科要求');
+  }
+
+  // 实习生封顶
+  const intern = new RegExp(mod.internSignal || '$^', 'i').test(text);
+  const graduated = new RegExp(mod.graduatedOverride || '$^', 'i').test(text);
+  if (intern && !graduated && mod.internCap) {
+    capTotal = Math.min(capTotal, mod.internCap);
+    risks.push('疑似在校/实习，需确认能否全职到岗');
+  }
+
+  // 非开发岗封顶
+  const nonDevRole = new RegExp(mod.nonDevRoleRegex || '$^', 'i').test(text);
+  const devEvidence = evalExpr(mod.devEvidenceSignals || '', hits);
+  if (nonDevRole && !devEvidence && mod.nonDevCap) {
+    capTotal = Math.min(capTotal, mod.nonDevCap);
+    risks.push('简历未体现开发技术栈');
+  }
+
+  // 有附件简历加分
+  if (input?.hasAttachment && mod.resumeAttachmentBonus) {
+    total += mod.resumeAttachmentBonus;
+    highlights.push('已提供完整附件简历');
+  }
+
+  const score = Math.max(0, Math.min(capTotal, Math.round(total)));
+  const tier = resolveTier(rubric, score);
+
+  const uniq = (arr) => Array.from(new Set(arr.filter(Boolean)));
+  const hl = uniq(highlights).slice(0, 6);
+  const rk = uniq(risks).slice(0, 4);
+
+  return {
+    score,
+    dimensions,
+    tier: tier.key,
+    tierLabel: tier.label,
+    stage: tier.stage || 'new',
+    highlights: hl,
+    risks: rk,
+    reason: `${hl.length ? hl.slice(0, 3).join('、') : '基础条件基本符合'}${rk.length ? `。待确认：${rk[0]}` : ''}。`,
+    summary: `${[hard.edu, hard.years !== null ? `${hard.years}年经验` : '经验待确认', hard.city].filter(Boolean).join(' · ')}`,
+    hard,
+  };
+}

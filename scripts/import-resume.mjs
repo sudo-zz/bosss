@@ -53,16 +53,19 @@ const {
 const { upsertTrackedCandidate, findTrackedCandidate, listTrackedCandidates } = await import(
   join(REPO, 'dist/common/tracker.js')
 );
+const { isLowQualityText, ocrPdf } = await import(join(REPO, 'scripts/lib/pdf-ocr.mjs'));
+const { scoreWithRubric } = await import(join(REPO, 'scripts/lib/rubric-scorer.mjs'));
 
 function parseArgs(argv) {
   const files = [];
-  const opts = { job: '新媒体运营', assessment: '', build: true, desc: '', tags: '' };
+  const opts = { job: '新媒体运营', assessment: '', build: true, desc: '', tags: '', rubric: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--job') opts.job = argv[++i] || opts.job;
     else if (arg === '--assessment') opts.assessment = argv[++i] || '';
     else if (arg === '--desc') opts.desc = argv[++i] || '';
     else if (arg === '--tags') opts.tags = argv[++i] || '';
+    else if (arg === '--rubric') opts.rubric = argv[++i] || '';
     else if (arg === '--no-build') opts.build = false;
     else if (arg.startsWith('--')) throw new Error(`未知参数：${arg}`);
     else files.push(arg);
@@ -88,46 +91,7 @@ function ocrLinesToPlain(pages) {
     .join('\n');
 }
 
-const NOISE_NAME_TOKENS = new Set([
-  '51job',
-  'boss',
-  '简历',
-  '求职',
-  '应聘',
-  '新媒体',
-  '运营',
-  '专员',
-  '实习生',
-  '实习',
-  '上海',
-  '北京',
-  '深圳',
-  '杭州',
-  '广州',
-  '方向',
-  '讲解员',
-  '导游',
-  '导览',
-  '测试',
-  '简历pdf',
-  'ai',
-  '2024',
-  '2025',
-  '2026',
-]);
-
-/** 从文件名推断姓名：`51job_郑文洁_新媒体运营专员ai方向(174278155).pdf` → 郑文洁 */
-function nameFromFile(file) {
-  const base = basename(file, extname(file)).replace(/\(\d+\)/g, '');
-  const tokens = base
-    .split(/[_\-—\s]+/)
-    .map((t) => t.replace(/^\d+|\d+$/g, '').trim())
-    .filter(Boolean);
-  const cjk = tokens.filter(
-    (t) => /^[\u4e00-\u9fa5]{2,4}$/.test(t) && !NOISE_NAME_TOKENS.has(t.toLowerCase()),
-  );
-  return cjk[0] || '';
-}
+const { nameFromFile } = await import(join(REPO, 'scripts/lib/name-from-file.mjs'));
 
 /** 区块标题等不是人名的常见词 */
 const SECTION_WORDS = new Set([
@@ -217,6 +181,7 @@ async function main() {
   const assessments = opts.assessment
     ? JSON.parse(readFileSync(opts.assessment, 'utf8'))
     : {};
+  const rubric = opts.rubric ? JSON.parse(readFileSync(opts.rubric, 'utf8')) : null;
 
   mkdirSync(PDF_DIR, { recursive: true });
   mkdirSync(ONLINE_DIR, { recursive: true });
@@ -271,11 +236,30 @@ async function main() {
   for (const doc of docs) {
     const file = doc.file;
     const label = basename(file);
+    const isImageFile = IMAGE_RE.test(file);
     if (doc.error) {
       console.error(`✗ ${label}：${doc.error}`);
       continue;
     }
-    const text = String(doc.text || '').replace(/\r\n/g, '\n').trim();
+    let text = String(doc.text || '').replace(/\r\n/g, '\n').trim();
+    let method = isImageFile ? 'image-ocr' : 'pdf';
+    let ocrPages = isImageFile ? doc.ocrPages || [] : null;
+
+    // 图片版式 PDF：PDFKit 只能抽到水印时，渲染成图片再走本地 OCR
+    if (!isImageFile && isLowQualityText(text)) {
+      try {
+        const r = await ocrPdf(file, ocrImages);
+        if ((r.text || '').length > text.length) {
+          text = r.text;
+          ocrPages = r.pages.map((p) => p.lines || []);
+          method = 'pdf-ocr';
+          console.log(`  · ${label}：文本层缺失，已改用 OCR（${r.pageCount} 页）`);
+        }
+      } catch (error) {
+        console.error(`  ! ${label}：OCR 兜底失败（${error.message}）`);
+      }
+    }
+
     if (text.length < 60) {
       console.error(`✗ ${label}：没有可提取文本（可能是扫描件），请改用 OCR 或人工确认`);
       continue;
@@ -288,18 +272,25 @@ async function main() {
       continue;
     }
 
-    // 同名但不同岗位时不动台账，避免把已有候选人改岗
+    // 台账按「姓名 + 岗位」建 key，同名不同岗位天然是两条记录、不会互相覆盖。
+    // 之前这里直接跳过，会把同名但其实是两个人的候选人漏掉，改为提示后继续导入。
     const sameName = listTrackedCandidates().filter((c) => c.name === name);
     const conflicting = sameName.find((c) => c.job && c.job !== opts.job);
+    // 同名不同岗位：用显式 key 新建，绝不能让它按姓名回退覆盖掉另一个岗位的记录
+    let explicitId;
     if (conflicting) {
-      console.error(`✗ ${name}：台账里已有岗位「${conflicting.job}」，为避免覆盖已跳过`);
-      continue;
+      explicitId = `name:${name}::${opts.job}`;
+      console.log(
+        `  · ${name}：台账已有「${conflicting.job}」记录（${conflicting.summary?.slice(0, 24) || '无摘要'}），按不同岗位并存导入`,
+      );
     }
 
     // 外部简历版式差异大（51job / BOSS 导出 / 图片截图 / 自设计模板），不强行套两栏模板；
     // 只做事实抽取，阅读以原始文件为准。图片另外保留 OCR 结构化结果供自有模板渲染。
-    const isImage = IMAGE_RE.test(file);
-    const parsed = isImage ? parseResumeOcrLines(doc.ocrPages || [], { candidateName: fileHint }) : parseResumeText(text);
+    const isImage = isImageFile;
+    const parsed = ocrPages
+      ? parseResumeOcrLines(ocrPages, { candidateName: fileHint })
+      : parseResumeText(text);
 
     const ext = extname(file).toLowerCase();
     const pdfTarget = isImage
@@ -322,7 +313,7 @@ async function main() {
           candidate: name,
           capturedAt: new Date().toISOString(),
           source: isImage ? 'image-import' : 'pdf-import',
-          method: isImage ? 'ocr' : 'pdf',
+          method,
           fileName: label,
           text,
           structured:
@@ -340,10 +331,27 @@ async function main() {
     );
 
     const autoFacts = deriveFacts(parsed, text);
-    const assess = assessments[name] || {};
+    let assess = assessments[name] || {};
+
+    // 没给人工评估时，用岗位规则打分（口径与历史候选人一致）
+    if (rubric && assess.score === undefined) {
+      const r = scoreWithRubric(rubric, { text, facts: autoFacts, hasAttachment: false });
+      assess = {
+        ...assess,
+        score: r.score,
+        dimensions: r.dimensions,
+        stage: r.stage,
+        highlights: r.highlights,
+        risks: r.risks,
+        reason: r.reason,
+        summary: r.summary,
+      };
+    }
+
     const facts = { ...autoFacts, ...(assess.facts || {}) };
     if (opts.desc) facts.manualNote = opts.desc;
     const tracked = upsertTrackedCandidate({
+      id: explicitId,
       name,
       job: opts.job,
       source: 'external',

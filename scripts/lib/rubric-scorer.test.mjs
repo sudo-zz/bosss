@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  compileSignals,
+  evalExpr,
+  extractHardFacts,
+  matchSignals,
+  resolveTier,
+  scoreBase,
+  scoreDimensions,
+  scoreWithRubric,
+} from './rubric-scorer.mjs';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const rubric = JSON.parse(readFileSync(join(ROOT, 'dashboard', 'rubric.json'), 'utf8'));
+
+describe('evalExpr', () => {
+  it('单变量', () => {
+    expect(evalExpr('python', { python: true })).toBe(true);
+    expect(evalExpr('python', { python: false })).toBe(false);
+    expect(evalExpr('python', {})).toBe(false);
+  });
+
+  it('与或非', () => {
+    expect(evalExpr('python && java', { python: true, java: true })).toBe(true);
+    expect(evalExpr('python && java', { python: true, java: false })).toBe(false);
+    expect(evalExpr('python || java', { python: false, java: true })).toBe(true);
+    expect(evalExpr('!python', { python: false })).toBe(true);
+  });
+
+  it('括号优先级', () => {
+    expect(evalExpr('python && (frontend || goNode)', { python: true, goNode: true })).toBe(true);
+    expect(evalExpr('python && (frontend || goNode)', { python: false, goNode: true })).toBe(false);
+  });
+
+  it('三重条件', () => {
+    expect(evalExpr('lowCode && !langgraph && !mcp', { lowCode: true })).toBe(true);
+    expect(evalExpr('lowCode && !langgraph && !mcp', { lowCode: true, mcp: true })).toBe(false);
+  });
+
+  it('空表达式与非法输入返回 false，不抛错', () => {
+    expect(evalExpr('', {})).toBe(false);
+    expect(evalExpr(undefined, {})).toBe(false);
+    expect(evalExpr('(((', {})).toBe(false);
+  });
+});
+
+describe('compileSignals / matchSignals', () => {
+  const compiled = compileSignals(rubric);
+
+  it('全部信号都编译成正则', () => {
+    for (const key of Object.keys(rubric.signals)) {
+      expect(compiled[key]).toBeInstanceOf(RegExp);
+    }
+  });
+
+  it('大小写不敏感匹配', () => {
+    const hits = matchSignals('熟悉 LangGraph 与 FastAPI', compiled);
+    expect(hits.langgraph).toBe(true);
+    expect(hits.python).toBe(true);
+    expect(hits.java).toBe(false);
+  });
+
+  it('词边界生效（go 不误伤 google）', () => {
+    expect(matchSignals('google 搜索', compiled).goNode).toBe(false);
+    expect(matchSignals('Golang 后端', compiled).goNode).toBe(true);
+  });
+});
+
+describe('scoreDimensions', () => {
+  const compiled = compileSignals(rubric);
+
+  it('互斥组只取第一个命中', () => {
+    const hits = matchSignals('LangGraph 状态机 Agent 智能体 工作流', compiled);
+    const { dimensions } = scoreDimensions(rubric, hits);
+    // langgraph(14) 优先于 basicAgent(8)，且不低于基础分
+    expect(dimensions.agent).toBeGreaterThanOrEqual(14);
+  });
+
+  it('累加项叠加但不超过维度满分', () => {
+    const rich = 'LangGraph MCP RAG 向量 混合检索 MinerU 多模态 Python Java React PostgreSQL Redis Docker';
+    const hits = matchSignals(rich, compiled);
+    const { dimensions } = scoreDimensions(rubric, hits);
+    expect(dimensions.agent).toBeLessThanOrEqual(35);
+    expect(dimensions.stack).toBeLessThanOrEqual(25);
+    expect(dimensions.aiTools).toBeLessThanOrEqual(15);
+    expect(dimensions.biz).toBeLessThanOrEqual(15);
+  });
+
+  it('空白简历各维度为 0', () => {
+    const { dimensions } = scoreDimensions(rubric, matchSignals('', compiled));
+    for (const v of Object.values(dimensions)) expect(v).toBe(0);
+  });
+
+  it('低代码封顶生效并记风险', () => {
+    const hits = matchSignals('用 Dify 和 Coze 搭工作流', compiled);
+    const { dimensions, risks } = scoreDimensions(rubric, hits);
+    expect(dimensions.agent).toBeLessThanOrEqual(12);
+    expect(risks.join('')).toContain('低代码');
+  });
+});
+
+describe('extractHardFacts', () => {
+  it('从文本提取学历/年限/城市/薪资', () => {
+    const hard = extractHardFacts('本科，3年工作经验，现居上海，期望 15-18K');
+    expect(hard.edu).toBe('本科');
+    expect(hard.years).toBe(3);
+    expect(hard.city).toBe('上海');
+    expect(hard.salaryLow).toBe(15);
+  });
+
+  it('文本里有明确表述时以文本为准，缺失才回落 facts', () => {
+    const fromText = extractHardFacts('本科 3年', { edu: '硕士', city: '杭州' });
+    expect(fromText.edu).toBe('本科');
+
+    const fromFacts = extractHardFacts('河南工业大学 人工智能 2020.09-2024.07', {
+      edu: '本科',
+      city: '上海',
+    });
+    expect(fromFacts.edu).toBe('本科');
+    expect(fromFacts.city).toBe('上海');
+  });
+
+  it('多个学历词并存时取最高学历', () => {
+    expect(extractHardFacts('本科及以上学历，大专也可').edu).toBe('本科');
+  });
+
+  it('空文本不崩', () => {
+    const hard = extractHardFacts('');
+    expect(hard.years).toBeNull();
+    expect(hard.salaryLow).toBeNull();
+  });
+});
+
+describe('scoreBase', () => {
+  it('本科 + 1-4 年 + 上海 + 预算内 → 满分', () => {
+    expect(scoreBase(rubric, { edu: '本科', years: 3, city: '上海', salaryLow: 15 })).toBe(10);
+  });
+
+  it('非目标城市、年限超配会扣分', () => {
+    const s = scoreBase(rubric, { edu: '本科', years: 12, city: '北京', salaryLow: 30 });
+    expect(s).toBeLessThanOrEqual(5);
+  });
+
+  it('永远在 0 到满分之间', () => {
+    for (const hard of [
+      { edu: '', years: null, city: '', salaryLow: null },
+      { edu: '大专', years: 0, city: '上海', salaryLow: 10 },
+      { edu: '博士', years: 2, city: '上海', salaryLow: 12 },
+    ]) {
+      const s = scoreBase(rubric, hard);
+      expect(s).toBeGreaterThanOrEqual(0);
+      expect(s).toBeLessThanOrEqual(10);
+    }
+  });
+});
+
+describe('resolveTier', () => {
+  it('按阈值分档', () => {
+    expect(resolveTier(rubric, 90).key).toBe('S');
+    expect(resolveTier(rubric, 80).key).toBe('S');
+    expect(resolveTier(rubric, 70).key).toBe('A');
+    expect(resolveTier(rubric, 50).key).toBe('B');
+    expect(resolveTier(rubric, 10).key).toBe('C');
+  });
+});
+
+describe('scoreWithRubric', () => {
+  const STRONG = `
+    本科，3年工作经验，上海，期望 15-18K。
+    熟练 Python、FastAPI、Java、Spring Boot、React、TypeScript、PostgreSQL、Redis、Docker。
+    用 LangGraph 做可控 Agent 编排，基于 MCP 做工具调用治理，RAG 混合检索 + rerank，评测与幻觉治理。
+    日常用 Codex 与 Claude Code 开发，自定义 Skills 封装，pytest 单元测试。
+    做过 CRM 权限系统，对接客户需求并独立交付上线。
+  `;
+
+  it('强匹配简历拿高分与 S 档', () => {
+    const r = scoreWithRubric(rubric, { text: STRONG });
+    expect(r.score).toBeGreaterThanOrEqual(80);
+    expect(r.tier).toBe('S');
+    expect(r.stage).toBe('shortlisted');
+  });
+
+  it('维度之和等于总分（口径自洽）', () => {
+    const r = scoreWithRubric(rubric, { text: STRONG });
+    const sum = Object.values(r.dimensions).reduce((a, b) => a + b, 0);
+    // 没有触发扣分/加分修正时应严格相等
+    expect(r.score).toBe(sum);
+  });
+
+  it('空白简历不崩且分数很低', () => {
+    const r = scoreWithRubric(rubric, { text: '' });
+    expect(r.score).toBeGreaterThanOrEqual(0);
+    expect(r.score).toBeLessThan(30);
+  });
+
+  it('非开发岗被封顶', () => {
+    const r = scoreWithRubric(rubric, { text: '产品经理，负责需求与运营，本科，3年，上海' });
+    expect(r.score).toBeLessThanOrEqual(rubric.modifiers.nonDevCap);
+    expect(r.risks.join('')).toContain('开发技术栈');
+  });
+
+  it('实习生被封顶', () => {
+    const r = scoreWithRubric(rubric, {
+      text: '27年应届，长期实习，每周到岗，Python LangGraph RAG MCP React 本科 上海',
+    });
+    expect(r.score).toBeLessThanOrEqual(rubric.modifiers.internCap);
+  });
+
+  it('非目标城市扣分并记风险', () => {
+    const r = scoreWithRubric(rubric, {
+      text: STRONG.replace('上海', '').replace('上海', '') + ' 现居北京',
+    });
+    expect(r.risks.join('')).toContain('非目标城市');
+    expect(r.hard.city).toBe('北京');
+  });
+
+  it('大专扣分', () => {
+    const r = scoreWithRubric(rubric, {
+      text: '学历：大专，3年工作经验，上海，期望 15-18K，Python LangGraph RAG MCP',
+    });
+    expect(r.risks.join('')).toContain('大专');
+  });
+
+  it('同一输入结果稳定（可复现）', () => {
+    const a = scoreWithRubric(rubric, { text: STRONG });
+    const b = scoreWithRubric(rubric, { text: STRONG });
+    expect(a).toEqual(b);
+  });
+
+  it('返回结构包含看板需要的字段', () => {
+    const r = scoreWithRubric(rubric, { text: STRONG });
+    for (const key of ['score', 'dimensions', 'tier', 'tierLabel', 'stage', 'highlights', 'risks', 'reason', 'summary']) {
+      expect(r).toHaveProperty(key);
+    }
+  });
+
+  it('维度 key 与看板 DIM_META 对齐', () => {
+    const r = scoreWithRubric(rubric, { text: STRONG });
+    expect(Object.keys(r.dimensions).sort()).toEqual(['agent', 'aiTools', 'base', 'biz', 'stack']);
+  });
+});

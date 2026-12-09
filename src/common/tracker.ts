@@ -164,6 +164,11 @@ export function findTrackedCandidate(query: {
 }
 
 export function upsertTrackedCandidate(input: {
+  /**
+   * 显式指定台账 key。用于「同名但确认是不同人」的场景：
+   * 默认的 findTrackedCandidate 会回退到只按姓名匹配，从而覆盖掉另一个岗位的记录。
+   */
+  id?: string;
   geekId?: string;
   name: string;
   job?: string;
@@ -198,13 +203,20 @@ export function upsertTrackedCandidate(input: {
   eventDetail?: string;
 }): TrackedCandidate {
   const store = loadStore();
-  const existing = findTrackedCandidate({
-    geekId: input.geekId,
-    name: input.name,
-    job: input.job,
-  });
+  const explicitId = input.id?.trim();
+  // 显式 key：只在该 key 自身存在时复用，绝不按姓名回退匹配到别的岗位
+  const existing = explicitId
+    ? (store.candidates[explicitId] ?? null)
+    : findTrackedCandidate({
+        geekId: input.geekId,
+        name: input.name,
+        job: input.job,
+      });
   const now = new Date().toISOString();
-  const id = existing?.id ?? buildCandidateKey({ geekId: input.geekId, name: input.name, job: input.job });
+  const id =
+    existing?.id ??
+    explicitId ??
+    buildCandidateKey({ geekId: input.geekId, name: input.name, job: input.job });
 
   const next: TrackedCandidate = {
     id,
