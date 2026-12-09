@@ -273,3 +273,76 @@ export type UpdateInstallResult = {
   dataPreserved: boolean
   restartRequired: boolean
 }
+
+/* ── 人才档案：综合评分 / 面试题 / 会议分析 ───────────────────── */
+
+export type DimensionScore = {
+  key: string
+  label: string
+  max: number
+  score: number
+  comment?: string
+  evidence?: string
+}
+
+export type Band = 'S' | 'A' | 'B' | 'C' | 'D'
+
+export type Assessment = {
+  dimensions: DimensionScore[]
+  total: number
+  band: Band
+  verdict?: string
+  strengths?: string[]
+  risks?: string[]
+  recommendation?: 'strong_yes' | 'yes' | 'hold' | 'no'
+  assessedAt: string
+  assessor?: string
+  basedOn?: string[]
+}
+
+export type Question = {
+  id: string
+  dimension: string
+  dimensionLabel?: string
+  question: string
+  intent?: string
+  goodAnswer?: string[]
+  followUps?: string[]
+  difficulty?: 'easy' | 'medium' | 'hard'
+  source?: string
+}
+
+export type QuestionSet = {
+  items: Question[]
+  generatedAt: string
+  basedOn?: string[]
+  suggestedMinutes?: number
+}
+
+export type MeetingAnalysis = {
+  id: string
+  title: string
+  date: string
+  platform?: string
+  round?: string
+  meetingCode?: string
+  summary?: string
+  dimensions: DimensionScore[]
+  score: number
+  band: Band
+  conclusion?: string
+  highlights?: string[]
+  risks?: string[]
+  nextSteps?: string[]
+  transcriptFile?: string
+  analyzedAt: string
+}
+
+export type TalentProfile = {
+  name: string
+  job?: string
+  assessment?: Assessment
+  questions?: QuestionSet
+  meetings: MeetingAnalysis[]
+  updatedAt: string
+}

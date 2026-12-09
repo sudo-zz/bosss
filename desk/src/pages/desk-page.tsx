@@ -5,12 +5,15 @@ import { AppHeader } from '@/components/app-header'
 import { EvalDetail } from '@/components/assess/eval-detail'
 import { AssessPanel } from '@/components/assess/assess-panel'
 import { useMediaQuery } from '@/components/motion/effects'
+import { InterviewPanel } from '@/components/interview/interview-panel'
+import { TalentDetail } from '@/components/interview/talent-detail'
 import { CandidateDetail } from '@/components/source/candidate-detail'
 import { SourcePanel } from '@/components/source/source-panel'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { subscribeDataEvents } from '@/lib/api'
+import { avatarUrl } from '@/lib/format'
 import { filterCandidates, topEval, useDesk } from '@/store/desk'
 
 export function DeskPage() {
@@ -23,6 +26,7 @@ export function DeskPage() {
     error,
     pipeline,
     evalData,
+    talent,
     module,
     sourceFilter,
     stage,
@@ -35,8 +39,10 @@ export function DeskPage() {
     closeDetail,
     selectedId,
     selectedEvalId,
+    selectedTalentName,
     select,
     selectEval,
+    selectTalent,
   } = useDesk()
 
   useEffect(() => {
@@ -69,6 +75,9 @@ export function DeskPage() {
 
   const candidate = pipeline?.candidates.find((c) => c.id === selectedId) ?? null
   const evalCandidate = evalData?.candidates.find((c) => c.id === selectedEvalId) ?? null
+  const talentProfile = talent.find((t) => t.name === selectedTalentName) ?? null
+  const talentAvatarFile = pipeline?.candidates.find((c) => c.name === selectedTalentName)?.avatar
+  const talentAvatar = talentAvatarFile ? avatarUrl({ avatar: talentAvatarFile } as never) : null
 
   /** 键盘快捷浏览：/ 聚焦搜索、↑↓ / J K 切换候选人 */
   useEffect(() => {
@@ -103,13 +112,17 @@ export function DeskPage() {
           const idx = filteredEval.findIndex((c) => c.id === selectedEvalId)
           const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(filteredEval.length - 1, idx + step))
           selectEval(filteredEval[nextIdx]!.id)
+        } else if (module === 'interview' && talent.length > 0) {
+          const idx = talent.findIndex((t) => t.name === selectedTalentName)
+          const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(talent.length - 1, idx + step))
+          selectTalent(talent[nextIdx]!.name)
         }
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [module, filteredSource, filteredEval, selectedId, selectedEvalId, select, selectEval])
+  }, [module, filteredSource, filteredEval, talent, selectedId, selectedEvalId, selectedTalentName, select, selectEval, selectTalent])
 
   if (loading && !pipeline) {
     return (
@@ -142,7 +155,9 @@ export function DeskPage() {
     return (
       <div className="flex h-svh flex-col bg-canvas">
         <AppHeader />
-        <div className="min-h-0 flex-1">{module === 'source' ? <SourcePanel /> : <AssessPanel />}</div>
+        <div className="min-h-0 flex-1">
+          {module === 'source' ? <SourcePanel /> : module === 'assess' ? <AssessPanel /> : <InterviewPanel />}
+        </div>
 
         <Sheet open={detailOpen} onOpenChange={(open) => !open && closeDetail()}>
           <SheetContent side="right" className="w-full gap-0 bg-background p-0 sm:max-w-[520px]">
@@ -150,8 +165,10 @@ export function DeskPage() {
             <div className="flex h-full flex-col">
               {module === 'source' ? (
                 <CandidateDetail candidate={candidate} />
-              ) : (
+              ) : module === 'assess' ? (
                 <EvalDetail candidate={evalCandidate} />
+              ) : (
+                <TalentDetail profile={talentProfile} avatar={talentAvatar} />
               )}
             </div>
           </SheetContent>
@@ -165,7 +182,9 @@ export function DeskPage() {
       <AppHeader />
       <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
         <ResizablePanel defaultSize="54%" minSize="36%" className="min-w-0">
-          <div className="h-full min-h-0 bg-canvas">{module === 'source' ? <SourcePanel /> : <AssessPanel />}</div>
+          <div className="h-full min-h-0 bg-canvas">
+            {module === 'source' ? <SourcePanel /> : module === 'assess' ? <AssessPanel /> : <InterviewPanel />}
+          </div>
         </ResizablePanel>
 
         <ResizableHandle withHandle />
@@ -174,8 +193,10 @@ export function DeskPage() {
           <div className="h-full min-h-0 border-l bg-background">
             {module === 'source' ? (
               <CandidateDetail candidate={candidate} />
-            ) : (
+            ) : module === 'assess' ? (
               <EvalDetail candidate={evalCandidate} />
+            ) : (
+              <TalentDetail profile={talentProfile} avatar={talentAvatar} />
             )}
           </div>
         </ResizablePanel>

@@ -10,9 +10,10 @@ import type {
   Pipeline,
   Quota,
   Stage,
+  TalentProfile,
 } from '@/types'
 
-export type ModuleKey = 'source' | 'assess'
+export type ModuleKey = 'source' | 'assess' | 'interview'
 export type SourceView = 'list' | 'board'
 export type SortKey = 'score' | 'recent'
 export type SourceFilterKey = 'all' | CandidateSource
@@ -56,6 +57,7 @@ function applyThemeClass(theme: ThemeMode) {
 type DeskState = {
   pipeline: Pipeline | null
   evalData: EvalData | null
+  talent: TalentProfile[]
   quota: Quota | null
   loading: boolean
   refreshing: boolean
@@ -75,6 +77,7 @@ type DeskState = {
   advanced: AdvancedFilters
   selectedId: string | null
   selectedEvalId: string | null
+  selectedTalentName: string | null
   detailOpen: boolean
 
   load: (silent?: boolean) => Promise<void>
@@ -94,6 +97,7 @@ type DeskState = {
   resetAdvanced: () => void
   select: (id: string | null) => void
   selectEval: (id: string | null) => void
+  selectTalent: (name: string | null) => void
   closeDetail: () => void
 }
 
@@ -111,6 +115,7 @@ export const EMPTY_ADVANCED: AdvancedFilters = {
 export const useDesk = create<DeskState>((set) => ({
   pipeline: null,
   evalData: null,
+  talent: [],
   quota: null,
   loading: false,
   refreshing: false,
@@ -130,12 +135,13 @@ export const useDesk = create<DeskState>((set) => ({
   advanced: { ...EMPTY_ADVANCED },
   selectedId: null,
   selectedEvalId: null,
+  selectedTalentName: null,
   detailOpen: false,
 
   load: async (silent = false) => {
     if (!silent) set({ loading: true, error: null })
     try {
-      const data = (await api.data()) as DeskData
+      const [data, talent] = await Promise.all([api.data() as Promise<DeskData>, api.talent()])
       set((state) => {
         const sorted = [...data.pipeline.candidates].sort(sortCandidates(state.sort))
         const keepSelected =
@@ -150,6 +156,7 @@ export const useDesk = create<DeskState>((set) => ({
         return {
           pipeline: data.pipeline,
           evalData: data.evalData,
+          talent,
           quota: data.quota,
           loading: false,
           refreshing: false,
@@ -157,6 +164,10 @@ export const useDesk = create<DeskState>((set) => ({
           loadedAt: Date.now(),
           selectedId: keepSelected,
           selectedEvalId: keepEval,
+          selectedTalentName:
+            state.selectedTalentName && talent.some((t) => t.name === state.selectedTalentName)
+              ? state.selectedTalentName
+              : talent[0]?.name ?? null,
         }
       })
     } catch (error) {
@@ -169,10 +180,11 @@ export const useDesk = create<DeskState>((set) => ({
   refresh: async () => {
     set({ refreshing: true })
     try {
-      const data = (await api.data()) as DeskData
+      const [data, talent] = await Promise.all([api.data() as Promise<DeskData>, api.talent()])
       set((state) => ({
         pipeline: data.pipeline,
         evalData: data.evalData,
+        talent,
         quota: data.quota,
         refreshing: false,
         loadedAt: Date.now(),
@@ -221,6 +233,7 @@ export const useDesk = create<DeskState>((set) => ({
   resetAdvanced: () => set({ advanced: { ...EMPTY_ADVANCED } }),
   select: (selectedId) => set({ selectedId, detailOpen: Boolean(selectedId) }),
   selectEval: (selectedEvalId) => set({ selectedEvalId, detailOpen: Boolean(selectedEvalId) }),
+  selectTalent: (selectedTalentName) => set({ selectedTalentName, detailOpen: Boolean(selectedTalentName) }),
   closeDetail: () => set({ detailOpen: false }),
 }))
 

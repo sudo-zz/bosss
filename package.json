@@ -48,14 +48,18 @@
     "static:build": "node scripts/build-static.mjs",
     "static:data": "node scripts/build-static.mjs --data-only",
     "static:open": "open desk/dist/index.html",
-    "rebuild": "node web/build.mjs && node scripts/build-static.mjs --data-only"
+    "rebuild": "node web/build.mjs && node scripts/build-static.mjs --data-only",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:talent": "vitest run src/talent"
   },
   "dependencies": {
     "dotenv": "^17.4.2"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "vitest": "^5.1.2"
   },
   "license": "GPL-3.0"
 }

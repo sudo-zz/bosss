@@ -196,6 +196,28 @@ function listLocalPdfs() {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
+/* ── 4. 人才档案（综合评分 / 面试题 / 会议分析） ────────────────── */
+
+function collectTalent() {
+  const dir = path.join(BOSS_HOME, 'talent')
+  if (!existsSync(dir)) return []
+  const out = []
+  for (const f of readdirSync(dir)) {
+    if (!f.toLowerCase().endsWith('.json')) continue
+    const raw = readJson(path.join(dir, f))
+    if (!raw || typeof raw !== 'object') continue
+    const profile = {
+      ...raw,
+      name: raw.name || f.replace(/\.json$/i, ''),
+      meetings: Array.isArray(raw.meetings) ? raw.meetings : [],
+    }
+    // 空档案不进数据包
+    if (!profile.assessment && !profile.questions && !profile.meetings.length) continue
+    out.push(profile)
+  }
+  return out.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+}
+
 /* ── 4. 写 data.js ─────────────────────────────────────────────── */
 
 function writeDataJs() {
@@ -204,6 +226,7 @@ function writeDataJs() {
   const quota = loadQuota()
   const onlineResumes = collectOnlineResumes()
   const pdfIndex = listLocalPdfs()
+  const talent = collectTalent()
 
   const payload = {
     builtAt: new Date().toISOString(),
@@ -212,6 +235,7 @@ function writeDataJs() {
     quota,
     onlineResumes,
     pdfIndex,
+    talent,
   }
 
   // 写到 public/：vite 构建时会自动复制到 dist，避免 index.html 引用不到
@@ -225,7 +249,7 @@ function writeDataJs() {
   const mb = (js.length / 1024 / 1024).toFixed(2)
   const onlineCount = new Set(Object.values(onlineResumes).map((r) => r.fileName)).size
   console.log(
-    `data.js 已生成：${mb}MB｜候选人 ${pipeline.candidates.length}｜在线简历 ${onlineCount}｜本地 PDF ${pdfIndex.length}`,
+    `data.js 已生成：${mb}MB｜候选人 ${pipeline.candidates.length}｜在线简历 ${onlineCount}｜本地 PDF ${pdfIndex.length}｜人才档案 ${talent.length}`,
   )
 }
 

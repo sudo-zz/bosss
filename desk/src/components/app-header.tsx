@@ -20,6 +20,7 @@ export function AppHeader() {
     liveConnected,
     pipeline,
     evalData,
+    talent,
     theme,
     toggleTheme,
   } = useDesk()
@@ -45,7 +46,7 @@ export function AppHeader() {
         </div>
       </div>
 
-      <Tabs value={module} onValueChange={(value) => setModule(value as 'source' | 'assess')} className="ml-0.5 shrink-0 sm:ml-1.5">
+      <Tabs value={module} onValueChange={(value) => setModule(value as 'source' | 'assess' | 'interview')} className="ml-0.5 shrink-0 sm:ml-1.5">
         <TabsList className="h-8 bg-muted/70 p-0.5">
           <TabsTrigger value="source" className="gap-1.5 px-2.5 text-[12.5px] whitespace-nowrap data-[state=active]:shadow-2xs sm:px-3">
             简历筛选
@@ -59,6 +60,12 @@ export function AppHeader() {
               {evalData?.candidates.length ?? 0}
             </span>
           </TabsTrigger>
+          <TabsTrigger value="interview" className="gap-1.5 px-2.5 text-[12.5px] whitespace-nowrap data-[state=active]:shadow-2xs sm:px-3">
+            面试工作台
+            <span className="rounded bg-foreground/7 px-1 py-0.2 text-[10px] text-muted-foreground tabular-nums">
+              {talent.length}
+            </span>
+          </TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -68,7 +75,13 @@ export function AppHeader() {
           id="desk-global-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={module === 'source' ? '搜姓名、岗位、亮点、消息…' : '搜姓名、学校、方向、亮点…'}
+          placeholder={
+            module === 'source'
+              ? '搜姓名、岗位、亮点、消息…'
+              : module === 'assess'
+                ? '搜姓名、学校、方向、亮点…'
+                : '搜姓名、岗位、评估结论…'
+          }
           className="h-8 bg-muted/40 pr-7 pl-8 text-[12px] transition-colors focus:bg-background"
         />
         {query ? (

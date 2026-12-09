@@ -145,9 +145,21 @@ export function scoreJiangjie(c) {
   else baseScore += 1;
   baseScore = Math.min(10, baseScore);
 
-  let total = guide + express + service + major + stability + baseScore;
-  if (/讲解员/.test(expect)) total += 3;
-  const score = Math.max(0, Math.min(100, Math.round(total)));
+  // 求职意向就是讲解员：属于「经验匹配」的一部分，计入维度而不是悬在总分上，
+  // 否则看板上的维度条加起来会和总分对不上
+  if (/讲解员/.test(expect)) stability = Math.min(10, stability + 3);
+
+  // 先把各维度取整，再用同一批数求和，保证「维度之和 === 总分」
+  const dimensions = {
+    guide: Math.round(guide),
+    express: Math.round(express),
+    service: Math.round(service),
+    major: Math.round(major),
+    stability: Math.round(stability),
+    base: Math.round(baseScore),
+  };
+  const total = Object.values(dimensions).reduce((a, b) => a + b, 0);
+  const score = Math.max(0, Math.min(100, total));
 
   const work = latestWork(exp);
   const expText = base.fresh ? '应届' : base.years === null ? '经验待确认' : `${base.years}年经验`;
@@ -178,14 +190,7 @@ export function scoreJiangjie(c) {
 
   return {
     score,
-    dimensions: {
-      guide,
-      express,
-      service,
-      major,
-      stability,
-      base: Math.round(baseScore),
-    },
+    dimensions,
     summary,
     reason,
     highlights,

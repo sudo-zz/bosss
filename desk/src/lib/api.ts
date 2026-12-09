@@ -2,6 +2,7 @@ import type {
   DeskData,
   LocalPdfFile,
   OnlineResumeRecord,
+  TalentProfile,
   UpdateCheckResult,
   UpdateInstallResult,
   UpdateStatus,
@@ -18,6 +19,7 @@ type StaticBundle = {
   quota: DeskData['quota']
   onlineResumes: Record<string, OnlineResumeRecord>
   pdfIndex: LocalPdfFile[]
+  talent: TalentProfile[]
 }
 
 declare global {
@@ -69,6 +71,8 @@ export const api = {
   },
 
   listResumePdfs: async (): Promise<{ files: LocalPdfFile[] }> => ({ files: bundle().pdfIndex || [] }),
+
+  talent: async (): Promise<TalentProfile[]> => bundle().talent || [],
 
   getOnlineResume: async (name: string, file?: string): Promise<OnlineResumeRecord> => {
     const map = bundle().onlineResumes || {}
