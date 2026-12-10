@@ -30,7 +30,15 @@
  *   }
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
@@ -91,7 +99,9 @@ function ocrLinesToPlain(pages) {
     .join('\n');
 }
 
-const { nameFromFile } = await import(join(REPO, 'scripts/lib/name-from-file.mjs'));
+const { nameFromFile, isAnonymousName, surnameOf, NOISE_NAME_TOKENS } = await import(
+  join(REPO, 'scripts/lib/name-from-file.mjs'),
+);
 
 /** 区块标题等不是人名的常见词 */
 const SECTION_WORDS = new Set([
@@ -110,9 +120,8 @@ const SECTION_WORDS = new Set([
   '个人优势',
 ]);
 
-/** 正文里出现且像人名的 2~4 字中文串（兜底，文件名优先） */
-function nameFromText(text, fileHint) {
-  if (fileHint) return fileHint;
+/** 正文前若干行里像人名的 2~4 字中文串 */
+function scanNameInText(text) {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -123,6 +132,27 @@ function nameFromText(text, fileHint) {
     if (m && !NOISE_NAME_TOKENS.has(m[1]) && !SECTION_WORDS.has(m[1])) return m[1];
   }
   return '';
+}
+
+/**
+ * 决定候选人姓名。
+ *
+ * 文件名给出的是「王先生」这类匿名名时，不能直接用：台账里往往已有同名的另一个人，
+ * 直接写入会覆盖那条记录。这时改为从正文首行取真名，且要求姓氏一致，
+ * 避免把「王先生」的简历错安到「李先生」头上。
+ */
+function nameFromText(text, fileHint) {
+  if (fileHint && !isAnonymousName(fileHint)) return fileHint;
+
+  const fromText = scanNameInText(text);
+  if (!fileHint) return fromText;
+
+  const surname = surnameOf(fileHint);
+  if (fromText && (!surname || fromText.startsWith(surname))) {
+    console.log(`  · 文件名是匿名「${fileHint}」，正文真名为「${fromText}」，按真名入库`);
+    return fromText;
+  }
+  return fileHint;
 }
 
 function fileHash(file) {
@@ -187,6 +217,21 @@ async function main() {
   mkdirSync(ONLINE_DIR, { recursive: true });
   mkdirSync(IMAGE_DIR, { recursive: true });
 
+  // 已归档文件的哈希：同一份简历重复导入时直接跳过，
+  // 否则会重新打分并把已有的 stage / 人工评估覆盖掉
+  const archivedHash = new Map();
+  for (const dir of [PDF_DIR, IMAGE_DIR]) {
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir)) {
+      const full = join(dir, f);
+      try {
+        archivedHash.set(fileHash(full), f);
+      } catch {
+        // 读不到就当作没归档，不影响本次导入
+      }
+    }
+  }
+
   // 同一份文件被重复拖入（微信常见 xxx(1).pdf）时只处理一次
   const seenHash = new Map();
   const unique = [];
@@ -202,6 +247,10 @@ async function main() {
     const hash = fileHash(file);
     if (seenHash.has(hash)) {
       console.log(`跳过重复文件：${basename(file)}（与 ${seenHash.get(hash)} 相同）`);
+      continue;
+    }
+    if (archivedHash.has(hash)) {
+      console.log(`跳过已归档：${basename(file)}（内容与已入库的 ${archivedHash.get(hash)} 相同）`);
       continue;
     }
     seenHash.set(hash, basename(file));

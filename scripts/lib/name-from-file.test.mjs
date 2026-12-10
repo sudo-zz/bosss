@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nameFromFile } from './name-from-file.mjs';
+import { isAnonymousName, nameFromFile, surnameOf } from './name-from-file.mjs';
 
 describe('nameFromFile', () => {
   it('解析带【岗位_城市 薪资】前缀的 BOSS 附件简历名', () => {
@@ -57,5 +57,43 @@ describe('nameFromFile', () => {
 
   it('年份不会被当成姓名', () => {
     expect(nameFromFile('2026_简历.pdf')).toBe('');
+  });
+});
+
+describe('isAnonymousName', () => {
+  it('识别 BOSS 上隐藏真名的匿名形式', () => {
+    expect(isAnonymousName('王先生')).toBe(true);
+    expect(isAnonymousName('李女士')).toBe(true);
+    expect(isAnonymousName('欧阳先生')).toBe(true);
+    expect(isAnonymousName('张同学')).toBe(true);
+  });
+
+  it('真名不算匿名', () => {
+    expect(isAnonymousName('王泓智')).toBe(false);
+    expect(isAnonymousName('林子洲')).toBe(false);
+    expect(isAnonymousName('刘彬')).toBe(false);
+  });
+
+  it('空值与非法输入返回 false', () => {
+    expect(isAnonymousName('')).toBe(false);
+    expect(isAnonymousName(undefined)).toBe(false);
+    expect(isAnonymousName(null)).toBe(false);
+    expect(isAnonymousName('先生')).toBe(false);
+  });
+
+  it('名字里带「先生」但不是后缀的不算匿名', () => {
+    expect(isAnonymousName('先生明')).toBe(false);
+  });
+});
+
+describe('surnameOf', () => {
+  it('取出匿名名里的姓氏', () => {
+    expect(surnameOf('王先生')).toBe('王');
+    expect(surnameOf('欧阳先生')).toBe('欧阳');
+  });
+
+  it('真名返回空串', () => {
+    expect(surnameOf('王泓智')).toBe('');
+    expect(surnameOf('')).toBe('');
   });
 });

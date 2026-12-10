@@ -10,7 +10,7 @@
 import { basename, extname } from 'node:path';
 
 /** 岗位/城市/年份等不是人名的词 */
-const NOISE_NAME_TOKENS = new Set([
+export const NOISE_NAME_TOKENS = new Set([
   '51job',
   'boss',
   '简历',
@@ -56,4 +56,18 @@ export function nameFromFile(file) {
     (t) => /^[\u4e00-\u9fa5]{2,4}$/.test(t) && !NOISE_NAME_TOKENS.has(t.toLowerCase()),
   );
   return cjk[0] || '';
+}
+
+/**
+ * BOSS 上候选人隐藏真名时，文件名会是「王先生」「李女士」这类匿名形式。
+ * 这种名字不能直接当台账 key：台账里往往已有同名的另一个人。
+ */
+export function isAnonymousName(name) {
+  return /^[\u4e00-\u9fa5]{1,2}(先生|女士|同学|老师|小姐)$/.test(String(name || '').trim());
+}
+
+/** 匿名名里的姓氏，用于校验正文里提取的真名是否属于同一个人 */
+export function surnameOf(name) {
+  const m = /^([\u4e00-\u9fa5]{1,2})(先生|女士|同学|老师|小姐)$/.exec(String(name || '').trim());
+  return m ? m[1] : '';
 }
