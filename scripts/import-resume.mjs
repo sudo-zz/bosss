@@ -99,61 +99,9 @@ function ocrLinesToPlain(pages) {
     .join('\n');
 }
 
-const { nameFromFile, isAnonymousName, surnameOf, NOISE_NAME_TOKENS } = await import(
-  join(REPO, 'scripts/lib/name-from-file.mjs'),
-);
+const { nameFromFile } = await import(join(REPO, 'scripts/lib/name-from-file.mjs'));
 
-/** 区块标题等不是人名的常见词 */
-const SECTION_WORDS = new Set([
-  '教育背景',
-  '教育经历',
-  '工作经历',
-  '实习经历',
-  '项目经历',
-  '自我评价',
-  '专业技能',
-  '基本信息',
-  '联系方式',
-  '求职意向',
-  '荣誉奖项',
-  '获奖经历',
-  '个人优势',
-]);
-
-/** 正文前若干行里像人名的 2~4 字中文串 */
-function scanNameInText(text) {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 12);
-  for (const line of lines) {
-    const m = /^([\u4e00-\u9fa5]{2,4})$/.exec(line);
-    if (m && !NOISE_NAME_TOKENS.has(m[1]) && !SECTION_WORDS.has(m[1])) return m[1];
-  }
-  return '';
-}
-
-/**
- * 决定候选人姓名。
- *
- * 文件名给出的是「王先生」这类匿名名时，不能直接用：台账里往往已有同名的另一个人，
- * 直接写入会覆盖那条记录。这时改为从正文首行取真名，且要求姓氏一致，
- * 避免把「王先生」的简历错安到「李先生」头上。
- */
-function nameFromText(text, fileHint) {
-  if (fileHint && !isAnonymousName(fileHint)) return fileHint;
-
-  const fromText = scanNameInText(text);
-  if (!fileHint) return fromText;
-
-  const surname = surnameOf(fileHint);
-  if (fromText && (!surname || fromText.startsWith(surname))) {
-    console.log(`  · 文件名是匿名「${fileHint}」，正文真名为「${fromText}」，按真名入库`);
-    return fromText;
-  }
-  return fileHint;
-}
+const { nameFromText } = await import(join(REPO, 'scripts/lib/name-from-text.mjs'));
 
 function fileHash(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');

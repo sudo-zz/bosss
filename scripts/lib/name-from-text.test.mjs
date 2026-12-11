@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+
+import { nameFromText, scanNameInText } from './name-from-text.mjs';
+
+describe('scanNameInText', () => {
+  it('整行就是名字', () => {
+    expect(scanNameInText('许靖博\n年龄：26 岁')).toBe('许靖博');
+    expect(scanNameInText('万驰成\nAI 应用全栈开发工程师')).toBe('万驰成');
+  });
+
+  it('字段式版式：姓名后面紧跟下一个字段也能切出来', () => {
+    expect(scanNameInText('基本信息\n姓 名 ： 杨学华 年 龄 ： 22岁')).toBe('杨学华');
+    expect(scanNameInText('姓名：杨学华')).toBe('杨学华');
+    expect(scanNameInText('姓 名: 张三 性别: 男')).toBe('张三');
+  });
+
+  it('字段词不会被当成名字的一部分', () => {
+    // 「杨学华年龄」要切到「年龄」之前，只留 3 个字
+    expect(scanNameInText('姓名：杨学华年龄：22')).toBe('杨学华');
+  });
+
+  it('区块标题不算人名', () => {
+    expect(scanNameInText('个人简历\n基本信息\n个人优势')).toBe('');
+    expect(scanNameInText('个人概述\n个人技能\n技能特长')).toBe('');
+    expect(scanNameInText('工作职责\n求职岗位')).toBe('');
+  });
+
+  it('只在正文前若干行里找', () => {
+    const far = Array.from({ length: 30 }, (_, i) => `第 ${i} 行内容`).join('\n');
+    expect(scanNameInText(`${far}\n王五`)).toBe('');
+  });
+
+  it('空文本返回空串', () => {
+    expect(scanNameInText('')).toBe('');
+    expect(scanNameInText('   \n  \n')).toBe('');
+  });
+
+  it('非中文行被跳过', () => {
+    expect(scanNameInText('Personal resume\nJohn Smith\n王五')).toBe('王五');
+  });
+});
+
+describe('nameFromText', () => {
+  it('文件名是真名时直接沿用', () => {
+    const text = '许靖博\n年龄：26 岁\n许靖博的项目';
+    expect(nameFromText(text, '许靖博')).toBe('许靖博');
+  });
+
+  it('匿名名取正文真名，姓氏一致才认', () => {
+    expect(nameFromText('柴鑫志\n学历：本科', '柴先生')).toBe('柴鑫志');
+    expect(nameFromText('基本信息\n姓 名 ： 杨学华 年 龄 ： 22岁', '杨先生')).toBe('杨学华');
+  });
+
+  it('匿名名但正文姓氏对不上时，沿用文件名（避免错安到别人头上）', () => {
+    expect(nameFromText('李四\n学历：本科', '王先生')).toBe('王先生');
+  });
+
+  it('匿名名且正文里找不到名字时，沿用文件名', () => {
+    expect(nameFromText('个人简历\n基本信息\n专业技能', '王先生')).toBe('王先生');
+  });
+
+  it('昵称场景：文件名在正文里没出现、正文真名反复出现才换', () => {
+    const text = '万驰成\nAI 应用全栈开发工程师\n万驰成\n求职意向：AI\n万驰成 4 年经验';
+    expect(nameFromText(text, '月明')).toBe('万驰成');
+  });
+
+  it('正文候选名只出现一次时不换（可能是偶然词）', () => {
+    const text = '王五\n教育背景\n主修课程涵盖多个方向';
+    expect(nameFromText(text, '月明')).toBe('月明');
+  });
+
+  it('文件名在正文里出现过时不换', () => {
+    const text = '月明\n个人作品集\n月明的主页\n万驰成 万驰成';
+    expect(nameFromText(text, '月明')).toBe('月明');
+  });
+
+  it('没有文件名提示时用正文兜底', () => {
+    expect(nameFromText('基本信息\n王五\n年龄：25', '')).toBe('王五');
+  });
+
+  it('正文没有可用名字时返回空串', () => {
+    expect(nameFromText('个人简历\n基本信息', '许靖博')).toBe('许靖博');
+    expect(nameFromText('个人简历\n基本信息', '')).toBe('');
+  });
+});
