@@ -55,7 +55,13 @@ export function nameFromFile(file) {
   const cjk = tokens.filter(
     (t) => /^[\u4e00-\u9fa5]{2,4}$/.test(t) && !NOISE_NAME_TOKENS.has(t.toLowerCase()),
   );
-  return cjk[0] || '';
+  if (cjk[0]) return cjk[0];
+
+  // 没有中文名时退回英文名（BOSS 上有人直接用英文名，如 Jeffrey）
+  const latin = tokens.filter(
+    (t) => /^[A-Z][a-zA-Z]{1,19}$/.test(t) && !NOISE_NAME_TOKENS.has(t.toLowerCase()),
+  );
+  return latin[0] || '';
 }
 
 /**

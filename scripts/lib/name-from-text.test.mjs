@@ -38,6 +38,21 @@ describe('scanNameInText', () => {
   it('非中文行被跳过', () => {
     expect(scanNameInText('Personal resume\nJohn Smith\n王五')).toBe('王五');
   });
+
+  it('空格分隔的姓名（PDF 字距拉开）', () => {
+    expect(scanNameInText('个人简历\n董 鑫 瑞\n求职意向')).toBe('董鑫瑞');
+    expect(scanNameInText('冯 云 轩\n意向职位')).toBe('冯云轩');
+    expect(scanNameInText('王 丰\n后端开发')).toBe('王丰');
+  });
+
+  it('中英混排取中文部分', () => {
+    expect(scanNameInText('高星 Jeffrey Gao\nAI Agent Engineer')).toBe('高星');
+  });
+
+  it('中英混排只认纯名字行，不误判描述句', () => {
+    expect(scanNameInText('肖家旭 AI 应用开发工程师')).toBe('');
+    expect(scanNameInText('熟练使用 LangGraph 搭状态机')).toBe('');
+  });
 });
 
 describe('nameFromText', () => {
@@ -62,6 +77,15 @@ describe('nameFromText', () => {
   it('昵称场景：文件名在正文里没出现、正文真名反复出现才换', () => {
     const text = '万驰成\nAI 应用全栈开发工程师\n万驰成\n求职意向：AI\n万驰成 4 年经验';
     expect(nameFromText(text, '月明')).toBe('万驰成');
+  });
+
+  it('BOSS 上只显示名时补全为全名（鑫瑞 → 董鑫瑞）', () => {
+    expect(nameFromText('个人简历\n董 鑫 瑞\n求职意向：软件研发', '鑫瑞')).toBe('董鑫瑞');
+  });
+
+  it('文件名在正文里出现过、且正文候选名不含它时，不换', () => {
+    const text = '张三\n教育背景\n张三的项目\n李四 李四 李四';
+    expect(nameFromText(text, '张三')).toBe('张三');
   });
 
   it('正文候选名只出现一次时不换（可能是偶然词）', () => {
