@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  collapseSpacedText,
   compileSignals,
   evalExpr,
   extractHardFacts,
@@ -12,10 +13,12 @@ import {
   scoreBase,
   scoreDimensions,
   scoreWithRubric,
+  spacedRatio,
 } from './rubric-scorer.mjs';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const rubric = JSON.parse(readFileSync(join(ROOT, 'dashboard', 'rubric.json'), 'utf8'));
+const loadRubric = () => rubric;
 
 describe('evalExpr', () => {
   it('单变量', () => {
@@ -241,5 +244,52 @@ describe('scoreWithRubric', () => {
   it('维度 key 与看板 DIM_META 对齐', () => {
     const r = scoreWithRubric(rubric, { text: STRONG });
     expect(Object.keys(r.dimensions).sort()).toEqual(['agent', 'aiTools', 'base', 'biz', 'stack']);
+  });
+});
+
+describe('异常字距排版', () => {
+  const spaced = (s) => s.split('').join(' ');
+
+  it('spacedRatio 能区分异常排版与正常文本', () => {
+    const body = '负责企业级系统的需求分析与交付落地，参与方案设计。';
+    const normal = `熟悉 LangGraph、Function Calling 和 spring boot，${body.repeat(20)}`;
+    const abnormal = spaced(`熟悉LangGraph、LangChain，掌握多Agent编排，${body.repeat(20)}`);
+    expect(spacedRatio(normal)).toBeLessThan(0.15);
+    expect(spacedRatio(abnormal)).toBeGreaterThan(0.15);
+  });
+
+  it('短文本不触发（样本不足时不判）', () => {
+    expect(spacedRatio('L a n g')).toBe(0);
+    expect(spacedRatio('')).toBe(0);
+  });
+
+  it('collapseSpacedText 收拢字间空格', () => {
+    expect(collapseSpacedText('L a n g G r a p h')).toBe('LangGraph');
+    expect(collapseSpacedText('熟 悉 R A G')).toBe('熟悉RAG');
+  });
+
+  it('异常排版的简历能正常命中关键词', () => {
+    const text = spaced(
+      '熟悉 LangGraph、LangChain、MCP、Function Calling、RAG、Milvus、FastAPI、Python、Claude Code、Codex。' +
+        '负责智能客服 Agent 的设计与落地，参与需求分析与方案设计。'.repeat(10),
+    );
+    expect(spacedRatio(text)).toBeGreaterThan(0.15);
+    const r = scoreWithRubric(rubric, { text });
+    expect(r.dimensions.agent).toBeGreaterThan(0);
+    expect(r.score).toBeGreaterThan(60);
+  });
+
+  it('正常文本的分数不受影响', () => {
+    const text =
+      '熟悉 LangGraph、LangChain、MCP、Function Calling、RAG、Milvus、FastAPI、Python、Claude Code、Codex。' +
+      '负责智能客服 Agent 的设计与落地，参与需求分析与方案设计。'.repeat(10);
+    expect(spacedRatio(text)).toBeLessThan(0.15);
+    expect(scoreWithRubric(rubric, { text }).score).toBeGreaterThan(60);
+  });
+
+  it('带空格的关键词在正常文本里仍能命中', () => {
+    const text = '熟练使用 Function Calling 与 spring boot，' + '负责后端服务开发。'.repeat(20);
+    expect(spacedRatio(text)).toBeLessThan(0.15);
+    expect(scoreWithRubric(rubric, { text }).dimensions.agent).toBeGreaterThan(0);
   });
 });

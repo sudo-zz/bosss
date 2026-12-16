@@ -85,11 +85,47 @@ export function compileSignals(rubric) {
   return out;
 }
 
+/**
+ * 判断文本是不是「每个字符都被空格拉开」的异常排版。
+ *
+ * 这类 PDF（黄奕铭那份）里 `LangGraph` 会变成 `L a n g G r a p h`，
+ * 关键词全部匹配不上，分数会假性很低。
+ *
+ * 用「相邻字符被单个空格隔开」的比例判断：实测异常排版约 0.32，
+ * 正常简历都在 0.06 以下，阈值取 0.15。
+ */
+export function spacedRatio(text) {
+  const t = String(text || '');
+  const chars = t.replace(/\s+/g, '').length;
+  if (chars < 200) return 0;
+  const pairs = (t.match(/[\u4e00-\u9fa5A-Za-z0-9]\s[\u4e00-\u9fa5A-Za-z0-9]/g) || []).length;
+  return pairs / chars;
+}
+
+const SPACED_THRESHOLD = 0.15;
+
+/** 把字间空格收拢：`L a n g G r a p h` → `LangGraph` */
+export function collapseSpacedText(text) {
+  return String(text || '').replace(
+    /(?:[\u4e00-\u9fa5A-Za-z0-9]\s+){2,}[\u4e00-\u9fa5A-Za-z0-9]/g,
+    (chunk) => chunk.replace(/\s+/g, ''),
+  );
+}
+
 export function matchSignals(text, compiled) {
   const hits = {};
   const t = String(text || '');
+  // 只在确认是异常排版时才收拢字距。
+  // 无条件收拢会误伤正常文本（`Function Calling` 会被合并成 `FunctionCalling`，
+  // 而规则里有 `function calling` 这类带空格的关键词）。
+  const spaced = spacedRatio(t) >= SPACED_THRESHOLD;
+  const collapsed = spaced ? collapseSpacedText(t) : '';
   for (const [key, re] of Object.entries(compiled)) {
-    hits[key] = re ? re.test(t) : false;
+    if (!re) {
+      hits[key] = false;
+      continue;
+    }
+    hits[key] = re.test(t) || (spaced && re.test(collapsed));
   }
   return hits;
 }
