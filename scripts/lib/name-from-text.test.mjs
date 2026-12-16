@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nameFromText, scanNameInText } from './name-from-text.mjs';
+import { nameFromText, scanNameCandidates, scanNameInText } from './name-from-text.mjs';
 
 describe('scanNameInText', () => {
   it('整行就是名字', () => {
@@ -25,9 +25,18 @@ describe('scanNameInText', () => {
     expect(scanNameInText('工作职责\n求职岗位')).toBe('');
   });
 
-  it('只在正文前若干行里找', () => {
-    const far = Array.from({ length: 30 }, (_, i) => `第 ${i} 行内容`).join('\n');
+  it('只在正文前 40 行里找', () => {
+    const far = Array.from({ length: 60 }, (_, i) => `第 ${i} 行内容`).join('\n');
     expect(scanNameInText(`${far}\n王五`)).toBe('');
+  });
+
+  it('真名排在图片占位符之后也能找到（第 35 行）', () => {
+    const filler = Array.from({ length: 34 }, () => '￼').join('\n');
+    expect(scanNameInText(`${filler}\n石 云 凡\n求职意向`)).toBe('石云凡');
+  });
+
+  it('区块词不会被当成候选（项目职责 / 负责模块 / 技术栈）', () => {
+    expect(scanNameCandidates('项目职责\n负责模块\n技术栈\n主修课程')).toEqual([]);
   });
 
   it('空文本返回空串', () => {
@@ -105,5 +114,16 @@ describe('nameFromText', () => {
   it('正文没有可用名字时返回空串', () => {
     expect(nameFromText('个人简历\n基本信息', '许靖博')).toBe('许靖博');
     expect(nameFromText('个人简历\n基本信息', '')).toBe('');
+  });
+
+  it('候选里含文件名给的名字时直接用它，不被前面的碎片带偏', () => {
+    // 正文前几行是区块词，真名「石 云 凡」在后面
+    const text = '项目职责\n负责模块\n技术栈\n' + '￼\n'.repeat(30) + '石 云 凡\n求职意向';
+    expect(nameFromText(text, '石云凡')).toBe('石云凡');
+  });
+
+  it('候选顺序无关：文件名给的名字在候选里就胜出', () => {
+    const text = '李四\n王五\n王五\n赵六';
+    expect(nameFromText(text, '赵六')).toBe('赵六');
   });
 });
