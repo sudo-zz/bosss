@@ -63,6 +63,34 @@ const { upsertTrackedCandidate, findTrackedCandidate, listTrackedCandidates } = 
 );
 const { isLowQualityText, ocrPdf } = await import(join(REPO, 'scripts/lib/pdf-ocr.mjs'));
 const { scoreWithRubric } = await import(join(REPO, 'scripts/lib/rubric-scorer.mjs'));
+const { archiveBaseFromId, resolveSameName } = await import(join(REPO, 'scripts/lib/same-name.mjs'));
+
+/** 读某条台账记录已归档的简历正文（在线存档优先，其次归档 PDF），读不到返回空串 */
+async function readArchivedText(candidate) {
+  const jsonPaths = [
+    candidate.onlineResumePath,
+    join(ONLINE_DIR, `${archiveBaseFromId(candidate.id, candidate.name)}.json`),
+  ].filter((p) => p && existsSync(p));
+  for (const p of jsonPaths) {
+    try {
+      const text = String(JSON.parse(readFileSync(p, 'utf8')).text || '').trim();
+      if (text) return text;
+    } catch {
+      // 存档损坏就当读不到，继续尝试下一个来源
+    }
+  }
+  const pdf = candidate.resumePdfPath;
+  if (pdf && /\.pdf$/i.test(pdf) && existsSync(pdf)) {
+    try {
+      const [doc] = await extractPdfText([pdf]);
+      const text = String(doc?.text || '').trim();
+      if (text.length >= 60) return text;
+    } catch {
+      // 抽不出文本就当无法核实
+    }
+  }
+  return '';
+}
 
 function parseArgs(argv) {
   const files = [];
@@ -270,15 +298,27 @@ async function main() {
     }
 
     // 台账按「姓名 + 岗位」建 key，同名不同岗位天然是两条记录、不会互相覆盖。
-    // 之前这里直接跳过，会把同名但其实是两个人的候选人漏掉，改为提示后继续导入。
+    // 但同名同岗位也可能是两个人（BOSS 上确实有），必须先核对身份再决定覆盖还是并存。
     const sameName = listTrackedCandidates().filter((c) => c.name === name);
-    const conflicting = sameName.find((c) => c.job && c.job !== opts.job);
-    // 同名不同岗位：用显式 key 新建，绝不能让它按姓名回退覆盖掉另一个岗位的记录
-    let explicitId;
-    if (conflicting) {
-      explicitId = `name:${name}::${opts.job}`;
+    const { explicitId, archiveBase, disambig, target, reason, index, conflictJob } =
+      await resolveSameName({
+        name,
+        job: opts.job,
+        text,
+        sameName,
+        readArchivedText,
+      });
+
+    if (target) {
+      console.log(`  · ${name}：与已入库记录是同一人（${reason}），更新 ${target.id}`);
+    } else if (index > 1) {
       console.log(
-        `  · ${name}：台账已有「${conflicting.job}」记录（${conflicting.summary?.slice(0, 24) || '无摘要'}），按不同岗位并存导入`,
+        `  · ${name}：与已入库的同名记录都不是同一人，按「${explicitId}」并存导入`,
+      );
+    } else if (conflictJob) {
+      const conflicting = sameName.find((c) => c.job === conflictJob);
+      console.log(
+        `  · ${name}：台账已有「${conflictJob}」记录（${conflicting?.summary?.slice(0, 24) || '无摘要'}），按不同岗位并存导入`,
       );
     }
 
@@ -291,18 +331,18 @@ async function main() {
 
     const ext = extname(file).toLowerCase();
     const pdfTarget = isImage
-      ? join(IMAGE_DIR, `${name}${ext}`)
-      : join(PDF_DIR, `${name}.pdf`);
+      ? join(IMAGE_DIR, `${archiveBase}${ext}`)
+      : join(PDF_DIR, `${archiveBase}.pdf`);
     copyFileSync(file, pdfTarget);
     // 图片原文同时放进截图目录，看板「截图」视图可直接看原图
     let screenshotPath = '';
     if (isImage) {
       mkdirSync(SCREENSHOT_DIR, { recursive: true });
-      screenshotPath = join(SCREENSHOT_DIR, `${name}${ext}`);
+      screenshotPath = join(SCREENSHOT_DIR, `${archiveBase}${ext}`);
       copyFileSync(file, screenshotPath);
     }
 
-    const onlinePath = join(ONLINE_DIR, `${name}.json`);
+    const onlinePath = join(ONLINE_DIR, `${archiveBase}.json`);
     writeFileSync(
       onlinePath,
       `${JSON.stringify(
@@ -347,6 +387,8 @@ async function main() {
 
     const facts = { ...autoFacts, ...(assess.facts || {}) };
     if (opts.desc) facts.manualNote = opts.desc;
+    // 同名并存时在摘要里带上区分标记，否则看板里两条同名记录分不清谁是谁
+    const baseSummary = assess.summary || opts.desc || formatSummary(facts, opts.job);
     const tracked = upsertTrackedCandidate({
       id: explicitId,
       name,
@@ -354,8 +396,9 @@ async function main() {
       source: 'external',
       stage: assess.stage || 'new',
       score: assess.score,
-      summary: assess.summary || opts.desc || formatSummary(facts, opts.job),
+      summary: disambig ? `${baseSummary} ${disambig}` : baseSummary,
       reason: assess.reason || opts.desc || undefined,
+      notes: disambig || undefined,
       facts,
       dimensions: assess.dimensions,
       highlights: assess.highlights,
@@ -371,7 +414,7 @@ async function main() {
 
     imported.push({ name, tracked });
     console.log(
-      `✓ ${name}：${isImage ? '图片 OCR' : `${doc.pageCount} 页`}，stage=${tracked.stage}${typeof tracked.score === 'number' ? `，score=${tracked.score}` : ''}`,
+      `✓ ${name}${disambig ? disambig : ''}：${isImage ? '图片 OCR' : `${doc.pageCount} 页`}，stage=${tracked.stage}${typeof tracked.score === 'number' ? `，score=${tracked.score}` : ''}`,
     );
   }
 
