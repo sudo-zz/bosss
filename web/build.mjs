@@ -57,6 +57,7 @@ const DIM_META = {
   stability: { label: '经验匹配', max: 10 },
   // AI 课程开发专员（src/talent/presets.ts 同名预设）
   course: { label: '课程设计开发', max: 30 },
+  aiApply: { label: 'AI 工具应用', max: 20 },
   teaching: { label: '内容表达与讲授', max: 20 },
   delivery: { label: '项目落地', max: 20 },
 };

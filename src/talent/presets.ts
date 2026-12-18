@@ -32,7 +32,7 @@ export const DIMENSION_PRESETS: Record<string, DimensionSpec[]> = {
   // 维度为初稿，拿到正式 JD 后按要求微调权重
   'AI 课程开发专员': [
     { key: 'course', label: '课程设计开发', max: 30 },
-    { key: 'aiTools', label: 'AI 工具应用', max: 20 },
+    { key: 'aiApply', label: 'AI 工具应用', max: 20 },
     { key: 'teaching', label: '内容表达与讲授', max: 20 },
     { key: 'delivery', label: '项目落地', max: 20 },
     { key: 'base', label: '硬性条件', max: 10 },

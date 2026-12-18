@@ -62,7 +62,8 @@ const { upsertTrackedCandidate, findTrackedCandidate, listTrackedCandidates } = 
   join(REPO, 'dist/common/tracker.js')
 );
 const { isLowQualityText, ocrPdf } = await import(join(REPO, 'scripts/lib/pdf-ocr.mjs'));
-const { scoreWithRubric } = await import(join(REPO, 'scripts/lib/rubric-scorer.mjs'));
+const { scoreWithRubric, extractEducation } = await import(join(REPO, 'scripts/lib/rubric-scorer.mjs'));
+const { expFromFileName } = await import(join(REPO, 'scripts/lib/exp-from-file.mjs'));
 const { archiveBaseFromId, resolveSameName } = await import(join(REPO, 'scripts/lib/same-name.mjs'));
 
 /** 读某条台账记录已归档的简历正文（在线存档优先，其次归档 PDF），读不到返回空串 */
@@ -162,8 +163,9 @@ function deriveFacts(structured, text) {
   }
   const age = /(\d{2})\s*岁/.exec(text);
   if (age) facts.age = `${age[1]}岁`;
-  const eduWord = /(博士|硕士|本科|大专|高中)/.exec(facts.school || text);
-  if (eduWord) facts.edu = eduWord[1];
+  // 学历走带上下文的抽取：项目名里的「陶博士金融」不能当成学历
+  const eduWord = extractEducation(text);
+  if (eduWord) facts.edu = eduWord;
   const cityMatch = /(上海|北京|深圳|杭州|广州|成都|苏州|南京|武汉)/.exec(text);
   if (cityMatch) facts.city = cityMatch[1];
   const salary = /(\d{1,2}\s*[-~]\s*\d{1,2}\s*[Kk]|\d{3,5}\s*[-~]\s*\d{3,5}\s*元?\/?月?)/.exec(text);
@@ -368,6 +370,9 @@ async function main() {
     );
 
     const autoFacts = deriveFacts(parsed, text);
+    // 文件名自带 BOSS 的年限字段，正文没写「X 年工作经验」时用它补齐
+    const expFromFile = expFromFileName(file);
+    if (expFromFile && !autoFacts.exp) autoFacts.exp = expFromFile.label;
     let assess = assessments[name] || {};
 
     // 没给人工评估时，用岗位规则打分（口径与历史候选人一致）

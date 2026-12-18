@@ -28,9 +28,9 @@ describe('POSITIONS', () => {
     }
   });
 
-  it('新岗位暂未给薪资时字段可缺省', () => {
+  it('新岗位按简历名补上薪资与城市', () => {
     const course = positionList().find((p) => p.id === 'ai-course');
-    expect(course?.salary).toBeUndefined();
+    expect(course?.salary).toBe('8-10K');
     expect(course?.city).toBe('上海 · 奉贤');
   });
 });

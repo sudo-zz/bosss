@@ -134,21 +134,61 @@ function norm(v) {
   return String(v ?? '').replace(/\s+/g, ' ').trim();
 }
 
+const EDU_WORDS = ['博士', '硕士', '本科', '大专', '高中', '中专'];
+
+/**
+ * 抽取学历，按上下文可信度分级：
+ *   1. 「学历：本科」这类显式字段
+ *   2. 「教育经历 / 教育背景」区块
+ *   3. 学校名（大学/学院/学校）后面紧跟的一小段
+ *   4. 全文兜底（保持旧行为）
+ *
+ * 不能一上来就全文找关键词：项目名里的「陶博士金融」会把人判成博士。
+ * 同一段里多个学历词并存时取最高学历。
+ */
+export function extractEducation(text) {
+  const t = String(text || '');
+  const pickIn = (chunk) => EDU_WORDS.find((w) => chunk.includes(w)) || '';
+
+  const field = /(?:学历|学位)\s*[：:]\s*([^\n，,。|｜]{0,8})/.exec(t)?.[1] || '';
+  if (pickIn(field)) return pickIn(field);
+
+  const section = /教育(?:经历|背景|情况)[\s\S]{0,160}/.exec(t)?.[0] || '';
+  if (pickIn(section)) return pickIn(section);
+
+  const nearSchool = /[\u4e00-\u9fa5]{2,12}(?:大学|学院|学校)[\s\S]{0,24}/.exec(t)?.[0] || '';
+  if (pickIn(nearSchool)) return pickIn(nearSchool);
+
+  return pickIn(t);
+}
+
 /** 从文本里粗提硬性条件，够不到就用调用方给的 facts 兜底 */
 export function extractHardFacts(text, facts = {}) {
   const t = String(text || '');
   const pick = (re) => re.exec(t)?.[1] ?? '';
 
-  const edu =
-    ['博士', '硕士', '本科', '大专', '高中', '中专'].find((e) => t.includes(e)) || facts.edu || '';
-  const exp = facts.exp || pick(/(\d{1,2})\s*年(?:以上)?(?:工作|开发|经验)/) || '';
-  const years = exp ? Number(String(exp).replace(/[^\d]/g, '')) : NaN;
+  const edu = extractEducation(t) || facts.edu || '';
+  // 正文里的「1年以内工作经验」也要按 0 年算，所以先单独识别「N年以内」
+  const withinText = /(\d{1,2})\s*年以内/.exec(t);
+  const expRaw =
+    facts.exp ||
+    (withinText ? `${withinText[1]}年以内` : pick(/(\d{1,2})\s*年(?:以上)?(?:工作|开发|经验)/)) ||
+    '';
+  // 「1年以内」按 0 年算，不能因为文案里带数字就当成整年经验
+  const withinYears = /(\d{1,2})\s*年以内/.exec(expRaw);
+  const years = withinYears
+    ? 0
+    : expRaw
+      ? Number(String(expRaw).replace(/[^\d]/g, ''))
+      : NaN;
   const city = facts.city || pick(/(上海|北京|杭州|深圳|广州|苏州|南京|成都|武汉)/) || '';
   const salary = facts.salary || pick(/(\d{1,2}\s*[-~]\s*\d{1,2}\s*[Kk])/) || '';
 
   return {
     edu,
     years: Number.isFinite(years) ? years : null,
+    // 展示用文案：facts 给了「3年」「应届生」就直接用，纯数字则补成「3年经验」
+    expText: expRaw ? (/^\d+$/.test(expRaw) ? `${expRaw}年经验` : expRaw) : '',
     city,
     salary,
     salaryLow: salary ? Number(String(salary).split(/[-~]/)[0].replace(/[^\d]/g, '')) : null,
@@ -278,6 +318,20 @@ export function scoreWithRubric(rubric, input) {
     risks.push('学历为大专，低于本科要求');
   }
 
+  // 期望薪资达到/超过预算上限（可选开关：需同时配置 job.salaryWarnMin 与 modifiers.salaryOverBudgetPenalty）
+  const warnMin = rubric?.job?.salaryWarnMin;
+  if (
+    typeof warnMin === 'number' &&
+    hard.salaryLow !== null &&
+    hard.salaryLow >= warnMin &&
+    mod.salaryOverBudgetPenalty
+  ) {
+    total -= mod.salaryOverBudgetPenalty;
+    risks.push(
+      `期望薪资 ${hard.salary} 已达/超过预算上限 ${rubric?.job?.salaryTargetMax ?? ''}K，需确认`,
+    );
+  }
+
   // 实习生封顶
   const intern = new RegExp(mod.internSignal || '$^', 'i').test(text);
   const graduated = new RegExp(mod.graduatedOverride || '$^', 'i').test(text);
@@ -316,7 +370,7 @@ export function scoreWithRubric(rubric, input) {
     highlights: hl,
     risks: rk,
     reason: `${hl.length ? hl.slice(0, 3).join('、') : '基础条件基本符合'}${rk.length ? `。待确认：${rk[0]}` : ''}。`,
-    summary: `${[hard.edu, hard.years !== null ? `${hard.years}年经验` : '经验待确认', hard.city].filter(Boolean).join(' · ')}`,
+    summary: `${[hard.edu, hard.expText || (hard.years !== null ? `${hard.years}年经验` : '经验待确认'), hard.city].filter(Boolean).join(' · ')}`,
     hard,
   };
 }

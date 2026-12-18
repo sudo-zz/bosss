@@ -7,6 +7,7 @@ import {
   collapseSpacedText,
   compileSignals,
   evalExpr,
+  extractEducation,
   extractHardFacts,
   matchSignals,
   resolveTier,
@@ -135,6 +136,48 @@ describe('extractHardFacts', () => {
     const hard = extractHardFacts('');
     expect(hard.years).toBeNull();
     expect(hard.salaryLow).toBeNull();
+  });
+
+  it('facts 给的年限文案直接用于展示', () => {
+    expect(extractHardFacts('本科，上海', { exp: '3年' }).expText).toBe('3年');
+    expect(extractHardFacts('本科，上海', { exp: '应届生' }).expText).toBe('应届生');
+    expect(extractHardFacts('本科，3年工作经验').expText).toBe('3年经验');
+    expect(extractHardFacts('本科').expText).toBe('');
+  });
+
+  it('「N年以内」按 0 年算，不因文案带数字当成整年经验', () => {
+    const hard = extractHardFacts('本科，上海', { exp: '1年以内' });
+    expect(hard.years).toBe(0);
+    expect(hard.expText).toBe('1年以内');
+    expect(extractHardFacts('本科，1年以内工作经验').years).toBe(0);
+  });
+});
+
+describe('extractEducation', () => {
+  it('项目名里的「博士」不会把人判成博士', () => {
+    const text =
+      '为金融、医疗客户交付 4 个垂直智能体（陶博士金融、RDN 手术咨询）。' +
+      '教育经历 长沙医学院 ｜ 本科 · 计算机科学与技术';
+    expect(extractEducation(text)).toBe('本科');
+  });
+
+  it('「学历：X」字段优先', () => {
+    expect(extractEducation('学历：硕士，曾参与陶博士项目')).toBe('硕士');
+  });
+
+  it('教育经历区块优先于全文其它位置', () => {
+    const text = '项目：陶博士金融智能体。教育背景 哈尔滨师范大学 艺术设计 硕士';
+    expect(extractEducation(text)).toBe('硕士');
+  });
+
+  it('同一段里多个学历词取最高', () => {
+    const text = '教育背景 哈尔滨师范大学 硕士；安阳工学院 本科';
+    expect(extractEducation(text)).toBe('硕士');
+  });
+
+  it('没有上下文线索时退回全文关键词', () => {
+    expect(extractEducation('本科及以上学历，大专也可')).toBe('本科');
+    expect(extractEducation('')).toBe('');
   });
 });
 
@@ -291,5 +334,59 @@ describe('异常字距排版', () => {
     const text = '熟练使用 Function Calling 与 spring boot，' + '负责后端服务开发。'.repeat(20);
     expect(spacedRatio(text)).toBeLessThan(0.15);
     expect(scoreWithRubric(rubric, { text }).dimensions.agent).toBeGreaterThan(0);
+  });
+});
+
+describe('期望薪资超预算（可选开关）', () => {
+  const MINI = {
+    job: {
+      title: '测试岗',
+      targetCity: '上海',
+      cityAliases: ['上海'],
+      expIdealRange: [1, 3],
+      salaryTargetMax: 10,
+      salarySoftMax: 12,
+      salaryWarnMin: 10,
+    },
+    signals: { course: '课程开发' },
+    dimensions: [
+      {
+        key: 'course',
+        maxScore: 90,
+        additive: [{ when: 'course', points: 90, highlight: '课程开发经验' }],
+      },
+    ],
+    baseDimension: { key: 'base', maxScore: 10 },
+    modifiers: { salaryOverBudgetPenalty: 4 },
+    tiers: { S: { min: 80, label: 'S', stage: 'shortlisted' } },
+  };
+
+  const TEXT = '本科，2年工作经验，上海，期望薪资 10-12K，课程开发';
+
+  it('期望薪资下限达到预警线时扣分并记风险', () => {
+    const r = scoreWithRubric(MINI, { text: TEXT });
+    expect(r.hard.salaryLow).toBe(10);
+    expect(r.risks.join('')).toContain('预算上限');
+    expect(r.score).toBe(90 + 10 - 4);
+  });
+
+  it('预算内不扣分', () => {
+    const r = scoreWithRubric(MINI, { text: TEXT.replace('10-12K', '8-9K') });
+    expect(r.risks.join('')).not.toContain('预算上限');
+    expect(r.score).toBe(100);
+  });
+
+  it('未配置开关的 rubric 不受影响（AI 岗口径不变）', () => {
+    const withoutSwitch = { ...MINI, modifiers: {} };
+    const r = scoreWithRubric(withoutSwitch, { text: TEXT });
+    expect(r.risks.join('')).not.toContain('预算上限');
+    expect(r.score).toBe(100);
+  });
+
+  it('AI 岗 rubric 没有该开关，行为不变', () => {
+    const r = scoreWithRubric(loadRubric(), {
+      text: '本科，3年工作经验，上海，期望 20-25K，Python LangGraph RAG MCP',
+    });
+    expect(r.risks.join('')).not.toContain('预算上限');
   });
 });

@@ -41,7 +41,8 @@ export const POSITIONS = [
     id: 'ai-course',
     name: 'AI 课程开发专员',
     short: 'AI 课程开发',
-    // 薪资等 JD 细节待补，先不给 salary，看板按可选字段渲染
+    // 薪资来自 BOSS 附件简历名（【ai课程开发专员_上海 8-10K】），JD 到手后再校准
+    salary: '8-10K',
     city: '上海 · 奉贤',
     mode: '现场面试',
     match: /课程开发|课程设计|课程研发|教研|课程专员|培训课程|ai\s*课程/i,
