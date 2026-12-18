@@ -38,10 +38,18 @@ describe('presetForJob', () => {
   });
 
   it('每个岗位预设的满分合计都是 100', () => {
-    for (const job of ['讲解员', '新媒体运营', 'AI 应用开发工程师']) {
+    for (const job of ['讲解员', '新媒体运营', 'AI 应用开发工程师', 'AI 课程开发专员']) {
       expect(presetForJob(job).reduce((s, d) => s + d.max, 0)).toBe(100);
     }
     expect(INTERVIEW_DIMENSIONS.reduce((s, d) => s + d.max, 0)).toBe(100);
+  });
+
+  it('AI 课程开发专员不会被误判成 AI 开发岗', () => {
+    for (const job of ['AI 课程开发专员', 'ai课程开发', '课程设计', '教研专员', '培训课程开发']) {
+      const keys = presetForJob(job).map((d) => d.key)
+      expect(keys).toContain('course')
+      expect(keys).not.toContain('agent')
+    }
   });
 });
 

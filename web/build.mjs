@@ -21,6 +21,8 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { POSITIONS, posOf, positionList } from '../scripts/lib/positions.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const HOME = os.homedir();
@@ -53,37 +55,11 @@ const DIM_META = {
   service: { label: '服务接待', max: 15 },
   major: { label: '专业背景', max: 10 },
   stability: { label: '经验匹配', max: 10 },
+  // AI 课程开发专员（src/talent/presets.ts 同名预设）
+  course: { label: '课程设计开发', max: 30 },
+  teaching: { label: '内容表达与讲授', max: 20 },
+  delivery: { label: '项目落地', max: 20 },
 };
-
-const POSITIONS = [
-  {
-    id: 'ai-dev',
-    name: 'AI 应用开发工程师',
-    short: 'AI 应用开发',
-    salary: '15-18K',
-    city: '上海 · 奉贤',
-    mode: '现场面试',
-    match: /ai|应用开发|算法|后端|全栈/i,
-  },
-  {
-    id: 'xmt',
-    name: '新媒体运营专员（AI 方向）',
-    short: '新媒体运营',
-    salary: '7-10K',
-    city: '上海 · 奉贤',
-    mode: '现场面试',
-    match: /新媒体|运营|内容|文案/i,
-  },
-  {
-    id: 'jiangjie',
-    name: '讲解员',
-    short: '讲解员',
-    salary: '7-10K',
-    city: '上海 · 奉贤',
-    mode: '现场面试',
-    match: /讲解|导览|展厅|博物馆|导游|研学|主持|播音/,
-  },
-];
 
 const readJson = (p, fallback = null) => {
   try {
@@ -91,11 +67,6 @@ const readJson = (p, fallback = null) => {
   } catch {
     return fallback;
   }
-};
-
-const posOf = (job = '') => {
-  for (const p of POSITIONS) if (p.match.test(job)) return p.id;
-  return 'ai-dev';
 };
 
 const basenameOf = (p) => (p ? path.basename(String(p)) : '');
@@ -587,7 +558,7 @@ const payload = {
     generatedAt: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '-'),
     generatedAtISO: new Date().toISOString(),
     stageMeta: STAGES,
-    positions: POSITIONS.map(({ id, name, short, salary, city, mode }) => ({ id, name, short, salary, city, mode })),
+    positions: positionList(),
     evalSource: EVAL_DIR,
     evalTotal: evalData ? evalData.candidates.length : 0,
   },

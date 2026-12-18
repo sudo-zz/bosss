@@ -29,6 +29,14 @@ export const DIMENSION_PRESETS: Record<string, DimensionSpec[]> = {
     { key: 'biz', label: 'B 端业务', max: 15 },
     { key: 'base', label: '硬性条件', max: 10 },
   ],
+  // 维度为初稿，拿到正式 JD 后按要求微调权重
+  'AI 课程开发专员': [
+    { key: 'course', label: '课程设计开发', max: 30 },
+    { key: 'aiTools', label: 'AI 工具应用', max: 20 },
+    { key: 'teaching', label: '内容表达与讲授', max: 20 },
+    { key: 'delivery', label: '项目落地', max: 20 },
+    { key: 'base', label: '硬性条件', max: 10 },
+  ],
 }
 
 /** 岗位名做模糊匹配：台账里的岗位可能是「讲解员（行业）」这类写法 */
@@ -40,6 +48,10 @@ export function presetForJob(job?: string): DimensionSpec[] {
   }
   if (/讲解|导览|展厅|博物馆|导游|研学/.test(name)) return DIMENSION_PRESETS['讲解员']
   if (/新媒体|运营|内容/.test(name)) return DIMENSION_PRESETS['新媒体运营']
+  // 必须排在 AI 开发岗之前：课程开发岗名字里带「AI」，否则会被下面的 /ai/ 抢走
+  if (/课程开发|课程设计|课程研发|教研|课程专员|培训课程/.test(name)) {
+    return DIMENSION_PRESETS['AI 课程开发专员']
+  }
   if (/ai|开发|工程|算法/i.test(name)) return DIMENSION_PRESETS['AI 应用开发工程师']
   return GENERIC
 }
