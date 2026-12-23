@@ -220,6 +220,22 @@ function collectTalent() {
 
 /* ── 4. 写 data.js ─────────────────────────────────────────────── */
 
+/**
+ * 把 dist/index.html 里的 data.js 引用改成带版本号的 href。
+ * 静态页的数据是外挂的 data.js，浏览器按 URL 缓存脚本：不换 URL 时会继续跑旧数据
+ * （表现为新岗位/新简历"没更新到看板里"）。每次重建都换一个 ?v=，强制重新拉取。
+ */
+function stampDataVersion(version) {
+  const htmlPath = path.join(DIST, 'index.html')
+  if (!existsSync(htmlPath)) return
+  const html = readFileSync(htmlPath, 'utf8')
+  const next = html.replace(
+    /<script src="\.\/data\.js(\?v=[^"]*)?"><\/script>/,
+    `<script src="./data.js?v=${version}"></script>`,
+  )
+  if (next !== html) writeFileSync(htmlPath, next, 'utf8')
+}
+
 function writeDataJs() {
   const pipeline = loadPipeline()
   const evalData = loadEvalData()
@@ -245,6 +261,8 @@ function writeDataJs() {
   writeFileSync(path.join(publicDir, 'data.js'), js, 'utf8')
   mkdirSync(DIST, { recursive: true })
   writeFileSync(path.join(DIST, 'data.js'), js, 'utf8')
+  // 给 index.html 里的 data.js 引用换一个版本号：浏览器（含预览面板）就不会一直吃旧数据包
+  stampDataVersion(Date.now().toString(36))
 
   const mb = (js.length / 1024 / 1024).toFixed(2)
   const onlineCount = new Set(Object.values(onlineResumes).map((r) => r.fileName)).size
@@ -346,6 +364,8 @@ if (!dataOnly) {
   // vite 会清空 dist，构建完再补一次数据包，确保与 public 中一致
   writeDataJs()
   finalizeHtml()
+  // finalizeHtml 重写了 index.html（引用变回裸 ./data.js），补一次版本戳
+  stampDataVersion(Date.now().toString(36))
 }
 
 linkMedia()

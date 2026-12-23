@@ -98,4 +98,9 @@ describe('build-static 数据包', () => {
   it('builtAt 是合法 ISO 时间', () => {
     expect(Number.isNaN(Date.parse(bundle.builtAt))).toBe(false);
   });
+
+  it('index.html 的 data.js 引用带版本戳（防止浏览器吃旧数据包）', () => {
+    const html = readFileSync(join(ROOT, 'desk', 'dist', 'index.html'), 'utf8');
+    expect(html).toMatch(/<script src="\.\/data\.js\?v=[a-z0-9]+"><\/script>/);
+  });
 });
