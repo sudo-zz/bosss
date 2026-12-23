@@ -64,6 +64,7 @@ const { upsertTrackedCandidate, findTrackedCandidate, listTrackedCandidates } = 
 const { isLowQualityText, ocrPdf } = await import(join(REPO, 'scripts/lib/pdf-ocr.mjs'));
 const { scoreWithRubric, extractEducation } = await import(join(REPO, 'scripts/lib/rubric-scorer.mjs'));
 const { expFromFileName } = await import(join(REPO, 'scripts/lib/exp-from-file.mjs'));
+const { pickSalaryFromText } = await import(join(REPO, 'scripts/lib/resume-facts.mjs'));
 const { archiveBaseFromId, resolveSameName } = await import(join(REPO, 'scripts/lib/same-name.mjs'));
 
 /** 读某条台账记录已归档的简历正文（在线存档优先，其次归档 PDF），读不到返回空串 */
@@ -168,8 +169,9 @@ function deriveFacts(structured, text) {
   if (eduWord) facts.edu = eduWord;
   const cityMatch = /(上海|北京|深圳|杭州|广州|成都|苏州|南京|武汉)/.exec(text);
   if (cityMatch) facts.city = cityMatch[1];
-  const salary = /(\d{1,2}\s*[-~]\s*\d{1,2}\s*[Kk]|\d{3,5}\s*[-~]\s*\d{3,5}\s*元?\/?月?)/.exec(text);
-  if (salary) facts.salary = salary[1].replace(/\s+/g, '');
+  // 必须带「期望薪资/月薪」这类上下文，否则「2024-2027」年份区间会被当成薪资
+  const salary = pickSalaryFromText(text);
+  if (salary) facts.salary = salary;
   return facts;
 }
 

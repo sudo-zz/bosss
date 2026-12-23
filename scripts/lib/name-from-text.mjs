@@ -104,6 +104,46 @@ function scanNameInText(text) {
 }
 
 /**
+ * 「姓名 + 性别 + 年龄/籍贯」同行的强身份版式：`薛橙 女 | 25岁 | 籍贯：西安`。
+ *
+ * 这类行里的名字只出现一次，但身份信号足够强，昵称场景下可以直接采用
+ * （普通的正文候选名仍要求出现 ≥2 次，避免把偶然词当人名）。
+ */
+function scanIdentityCandidates(text) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 40);
+
+  const out = [];
+  const push = (name) => {
+    if (!name) return;
+    if (NOISE_NAME_TOKENS.has(name) || SECTION_WORDS.has(name)) return;
+    if (!out.includes(name)) out.push(name);
+  };
+  const GENDER_LINE = /^[|｜/]?\s*(?:男|女)\s*[|｜/，,、·]?\s*(?:\d{2}\s*岁|年龄|籍贯)/;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    // 同一行：薛橙 女 | 25岁 | 籍贯：西安
+    const m =
+      /^([\u4e00-\u9fa5]{2,4})\s*[|｜/·]?\s*(?:男|女)\s*[|｜/，,、·]?\s*(?:\d{2}\s*岁|年龄|籍贯)/.exec(
+        line,
+      );
+    if (m) {
+      push(m[1]);
+      continue;
+    }
+    // 分两行（PDF 排版常见）：第 i 行只有姓名，下一行是「女 | 25岁 | 籍贯：…」
+    if (/^[\u4e00-\u9fa5]{2,4}$/.test(line) && lines[i + 1] && GENDER_LINE.test(lines[i + 1])) {
+      push(line);
+    }
+  }
+  return out;
+}
+
+/**
  * 决定候选人姓名。
  *
  * 文件名有几种情况不能直接当台账 key：
@@ -150,9 +190,17 @@ function nameFromText(text, fileHint) {
         return c;
       }
     }
+    // 强身份版式（姓名+性别+年龄同行）出现一次即可信
+    const strong = scanIdentityCandidates(text).find((c) => c !== fileHint);
+    if (strong) {
+      console.log(
+        `  · 文件名「${fileHint}」在正文中未出现，正文强身份行「${strong}」按真名入库`,
+      );
+      return strong;
+    }
   }
 
   return fileHint;
 }
 
-export { scanNameCandidates, scanNameInText, nameFromText };
+export { scanNameCandidates, scanIdentityCandidates, scanNameInText, nameFromText };

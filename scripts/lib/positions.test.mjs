@@ -14,6 +14,7 @@ describe('POSITIONS', () => {
     expect(trainer?.name).toBe('培训讲师');
     expect(trainer?.short).toBe('培训讲师');
     expect(trainer?.matchFirst).toBe(true);
+    expect(trainer?.salary).toBe('6-10K');
   });
 
   it('新岗位「AI 课程开发专员」在列表里', () => {
