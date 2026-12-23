@@ -3,10 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { POSITIONS, posOf, positionList } from './positions.mjs';
 
 describe('POSITIONS', () => {
-  it('包含四个岗位且 id 唯一', () => {
+  it('包含五个岗位且 id 唯一', () => {
     const ids = POSITIONS.map((p) => p.id);
-    expect(ids).toEqual(['ai-dev', 'xmt', 'jiangjie', 'ai-course']);
+    expect(ids).toEqual(['ai-dev', 'xmt', 'jiangjie', 'ai-course', 'trainer']);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('新岗位「培训讲师」在列表里', () => {
+    const trainer = POSITIONS.find((p) => p.id === 'trainer');
+    expect(trainer?.name).toBe('培训讲师');
+    expect(trainer?.short).toBe('培训讲师');
+    expect(trainer?.matchFirst).toBe(true);
   });
 
   it('新岗位「AI 课程开发专员」在列表里', () => {
@@ -69,8 +76,29 @@ describe('posOf', () => {
     expect(posOf(undefined)).toBe('ai-dev');
   });
 
-  it('匹配顺序与展示顺序解耦：课程岗先匹配', () => {
+  it('培训讲师岗的常见写法都能命中', () => {
+    expect(posOf('培训讲师')).toBe('trainer');
+    expect(posOf('培训讲师（上海）')).toBe('trainer');
+    expect(posOf('讲师')).toBe('trainer');
+    expect(posOf('企业培训师')).toBe('trainer');
+    expect(posOf('内训师')).toBe('trainer');
+    expect(posOf('培训专员')).toBe('trainer');
+  });
+
+  it('带 AI 字样的培训岗仍归培训讲师，不被 AI 开发岗抢走', () => {
+    expect(posOf('AI 培训讲师')).toBe('trainer');
+    expect(posOf('ai培训师')).toBe('trainer');
+  });
+
+  it('培训讲师岗不抢课程开发岗与讲解员', () => {
+    expect(posOf('培训课程开发')).toBe('ai-course');
+    expect(posOf('AI 课程开发专员')).toBe('ai-course');
+    expect(posOf('讲解员')).toBe('jiangjie');
+    expect(posOf('展厅讲解')).toBe('jiangjie');
+  });
+
+  it('匹配顺序与展示顺序解耦：具体岗位先于 AI 开发岗匹配', () => {
     const order = POSITIONS.filter((p) => p.matchFirst).map((p) => p.id);
-    expect(order).toEqual(['ai-course']);
+    expect(order).toEqual(['ai-course', 'trainer']);
   });
 });

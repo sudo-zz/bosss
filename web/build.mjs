@@ -60,6 +60,11 @@ const DIM_META = {
   aiApply: { label: 'AI 工具应用', max: 20 },
   teaching: { label: '内容表达与讲授', max: 20 },
   delivery: { label: '项目落地', max: 20 },
+  // 培训讲师（src/talent/presets.ts 同名预设）
+  trainDeliver: { label: '授课与表达', max: 30 },
+  trainCourse: { label: '课程与教材开发', max: 25 },
+  trainDomain: { label: '专业领域沉淀', max: 20 },
+  trainOps: { label: '培训运营与转化', max: 15 },
 };
 
 const readJson = (p, fallback = null) => {

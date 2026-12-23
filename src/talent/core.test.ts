@@ -38,7 +38,7 @@ describe('presetForJob', () => {
   });
 
   it('每个岗位预设的满分合计都是 100', () => {
-    for (const job of ['讲解员', '新媒体运营', 'AI 应用开发工程师', 'AI 课程开发专员']) {
+    for (const job of ['讲解员', '新媒体运营', 'AI 应用开发工程师', 'AI 课程开发专员', '培训讲师']) {
       expect(presetForJob(job).reduce((s, d) => s + d.max, 0)).toBe(100);
     }
     expect(INTERVIEW_DIMENSIONS.reduce((s, d) => s + d.max, 0)).toBe(100);
@@ -50,6 +50,18 @@ describe('presetForJob', () => {
       expect(keys).toContain('course')
       expect(keys).not.toContain('agent')
     }
+  });
+
+  it('培训讲师不会被误判成 AI 开发岗或课程开发岗', () => {
+    for (const job of ['培训讲师', '讲师', '企业培训师', '内训师', 'AI 培训讲师']) {
+      const keys = presetForJob(job).map((d) => d.key)
+      expect(keys).toContain('trainDeliver')
+      expect(keys).not.toContain('agent')
+      expect(keys).not.toContain('course')
+    }
+    // 课程开发岗不能被培训讲师抢走
+    expect(presetForJob('培训课程开发').map((d) => d.key)).toContain('course')
+    expect(presetForJob('讲解员').map((d) => d.key)).toContain('guide')
   });
 });
 
